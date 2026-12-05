@@ -383,4 +383,67 @@ export const getTrace = defineTool({
   },
 });
 
-export const ALL_TOOLS = [searchLogs, queryMetric, scanAnomalies, searchTraces, getTrace];
+// ---------------------------------------------------------------------------
+// Changes
+// ---------------------------------------------------------------------------
+
+export const listChanges = defineTool({
+  name: "list_changes",
+  description: "List deploys, config changes, feature-flag flips, secret rotations and infra maintenance in a time window, with refs (C-…).",
+  schema: z.object({
+    service: z.string().optional(),
+    kind: z.enum(["deploy", "config", "feature_flag", "secret_rotation", "infra"]).optional(),
+    start: timeArg("Start"),
+    end: timeArg("End"),
+  }),
+  run(args, store) {
+    const service = args.service ? requireService(store, args.service) : undefined;
+    const { from, to } = timeWindow(store, args.start, args.end);
+    const list = store.changes.filter((c) => c.ts >= from && c.ts <= to && (!service || c.service === service) && (!args.kind || c.kind === args.kind));
+    return {
+      content: {
+        count: list.length,
+        changes: list.map((c) => ({
+          ref: c.id,
+          time: store.fmt(c.ts, true),
+          kind: c.kind,
+          service: c.service,
+          author: c.author,
+          summary: c.summary,
+          ...(c.details.from_version ? { version: `${c.details.from_version} -> ${c.details.to_version}` } : {}),
+        })),
+      },
+      refs: list.map((c) => c.id),
+      summary: `${list.length} changes${service ? ` on ${service}` : ""}: ${list.map((c) => `${c.id} ${c.kind}@${store.fmt(c.ts)}`).join(", ") || "none"}`,
+      services: [...new Set(list.map((c) => c.service))],
+    };
+  },
+});
+
+export const getChange = defineTool({
+  name: "get_change",
+  description: "Full details of one change: metadata, configuration values and code diff when available.",
+  schema: z.object({ change_id: z.string().describe("Change ref, e.g. C-4471") }),
+  run(args, store) {
+    const id = args.change_id.trim().toUpperCase().replace(/^C(\d)/, "C-$1");
+    const c = store.change(id);
+    if (!c) throw new ToolInputError(`Change ${args.change_id} not found. Use refs from list_changes.`);
+    return {
+      content: {
+        ref: c.id,
+        time: store.fmt(c.ts, true),
+        kind: c.kind,
+        service: c.service,
+        author: c.author,
+        summary: c.summary,
+        details: c.details,
+        ...(c.diff ? { diff: c.diff.split("\n").slice(0, 60) } : {}),
+      },
+      refs: [c.id],
+      summary: `${c.id} ${c.kind} on ${c.service}: ${truncate(c.summary, 90)}`,
+      services: [c.service],
+    };
+  },
+});
+
+export const ALL_TOOLS = [searchLogs, queryMetric, scanAnomalies, searchTraces, getTrace, listChanges, getChange];
