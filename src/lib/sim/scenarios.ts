@@ -169,8 +169,141 @@ const checkoutTimeouts: ScenarioDef = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// 2. Feature flag changes cache key format -> 0% hit rate -> DB + cache meltdown
+// ---------------------------------------------------------------------------
+const slowProductPages: ScenarioDef = {
+  id: "slow-product-pages",
+  title: "Product pages crawling",
+  teaser: "p99 latency on product detail pages jumped from 0.2 s to 5 s. Conversion is dropping.",
+  difficulty: "hard",
+  tags: ["feature flag", "cache", "database saturation"],
+  quietServices: ["inventory-svc", "redis-cache", "catalog-svc", "auth-svc", "catalog-db"],
+  setup(ctx) {
+    const { world, t0, rng } = ctx;
+
+    const flag = ctx.change({
+      minute: t0 + rng.float(0, 0.3),
+      kind: "feature_flag",
+      service: "inventory-svc",
+      author: ctx.person(),
+      summary: "Switch stock cache keys to region-aware format",
+      details: {
+        flag: "inventory.cache_key_v2",
+        old: "off",
+        new: "on (100%)",
+        key_template_old: "stock:{sku}",
+        key_template_new: "stock:{sku}:{region}:{requested_at}",
+        ticket: "INV-331",
+      },
+    });
+
+    // Red herrings: auth deploy right before + redis maintenance earlier.
+    ctx.change({
+      minute: t0 - 3 - rng.float(0, 1),
+      kind: "deploy",
+      service: "auth-svc",
+      author: ctx.person(),
+      summary: "Bump jose JWT library 4.15 -> 5.2",
+      details: { from_version: "v1.21.4", to_version: "v1.22.0", commit: rng.hex(7) },
+      diff: '--- a/package.json\n+++ b/package.json\n-    "jose": "^4.15.5",\n+    "jose": "^5.2.0",',
+    });
+    world.emit("auth-svc", t0 - 2, t0 + 25, "WARN", 2, () => `jwt: claim "aud" provided as string, expected array (deprecated format accepted)`);
+    ctx.change({
+      minute: t0 - 30 - rng.float(0, 4),
+      kind: "infra",
+      service: "redis-cache",
+      author: ctx.person(),
+      summary: "Redis patch upgrade 7.2.4 -> 7.2.5 via replica failover",
+      details: { ticket: "OPS-2304", downtime: "none" },
+    });
+
+    const evictAt = t0 + 9;
+    world.during("inventory-svc", t0, null, (s, e) => {
+      const t = ramp(e, 2);
+      set(s, "cache_hit_rate", 0.02, t);
+      set(s, "latency_p50_ms", 140, t);
+      set(s, "latency_p99_ms", 4800, ramp(e, 6));
+      set(s, "error_rate", 0.03, ramp(e - 2, 5));
+      set(s, "cpu_pct", 38, t);
+      s.latencyMul = 1 + 2 * t;
+    });
+    world.during("redis-cache", t0, null, (s, e) => {
+      set(s, "ops_per_s", 9800, ramp(e, 2));
+      set(s, "memory_used_pct", 99.1, ramp(e, 9));
+      set(s, "hit_rate", 0.41, ramp(e, 3));
+      if (e >= evictAt - t0) set(s, "evictions_per_s", 2400, ramp(e - (evictAt - t0), 2));
+    });
+    world.during("catalog-db", t0, null, (s, e) => {
+      const t = ramp(e, 5);
+      s.values.queries_per_s *= 1 + 4.6 * t;
+      set(s, "cpu_pct", 97, t);
+      set(s, "query_latency_ms", 260, ramp(e, 7));
+      set(s, "connections", 190, t);
+    });
+    world.during("catalog-svc", t0, null, (s, e) => {
+      const t = ramp(e - 1, 6);
+      set(s, "latency_p50_ms", 300, t);
+      set(s, "latency_p99_ms", 5200, t);
+      set(s, "error_rate", 0.02, ramp(e - 3, 5));
+      if (e >= evictAt - t0) set(s, "cache_hit_rate", 0.55, ramp(e - (evictAt - t0), 3));
+    });
+    world.during("web-gateway", t0, null, (s, e) => {
+      const t = ramp(e - 1, 6);
+      set(s, "latency_p99_ms", 5400, t);
+      set(s, "latency_p50_ms", 160, t);
+      set(s, "error_rate", 0.018, ramp(e - 3, 5));
+    });
+    world.during("orders-svc", t0, null, (s, e) => set(s, "latency_p99_ms", 2200, ramp(e - 1, 6)));
+    world.during("auth-svc", evictAt, null, (s, e) => set(s, "latency_p99_ms", 240, ramp(e, 3)));
+    world.during("users-db", evictAt, null, (s, e) => {
+      s.values.queries_per_s *= 1 + 1.3 * ramp(e, 3);
+    });
+
+    const region = rng.pick(["eu-west", "eu-central"]);
+    world.emit("inventory-svc", t0, null, "INFO", (e) => 6 * ramp(e, 2), (r, m) =>
+      `stock cache miss key=stock:${sku(r)}:${region}:${ctx.ts(m) + r.int(0, 59999)} -> loading from catalog-db`);
+    world.emit("inventory-svc", t0 + 3, null, "ERROR", (e) => 2.5 * ramp(e, 4), (r) =>
+      `GetStock failed: context deadline exceeded (5000ms) sku=${sku(r)}`);
+    world.emit("catalog-db", t0 + 1, null, "WARN", (e) => 6 * ramp(e, 4), (r) =>
+      `duration: ${r.int(200, 1900)}.${r.int(100, 999)} ms  statement: SELECT sku, qty, warehouse FROM stock_levels WHERE sku = $1`);
+    world.emit("catalog-db", t0 + 5, null, "WARN", 0.8, (r) => `connection count ${r.int(182, 198)} approaching max_connections=200`);
+    world.emit("redis-cache", evictAt, null, "WARN", 1.5, (r) =>
+      `maxmemory reached (used_memory_pct=${(98.6 + r.float(0, 1)).toFixed(1)}), evicting keys with allkeys-lru`);
+    world.emit("auth-svc", evictAt + 1, null, "WARN", 3, (r) => `session not found in cache for sub=usr_${r.hex(6)}, falling back to users-db`);
+    world.emit("catalog-svc", t0 + 4, null, "ERROR", 1.5, (r) => `get_product timed out after 8000ms sku=${sku(r)}`);
+    world.emit("web-gateway", t0 + 3, null, "ERROR", (e) => 2.5 * ramp(e, 4), (r) =>
+      `GET /api/products/${sku(r)} 504 upstream=catalog-svc 8001ms`);
+
+    return {
+      alert: {
+        minute: t0 + 5,
+        title: "p99 latency SLO breach on GET /api/products/{id}",
+        severity: "SEV2",
+        service: "web-gateway",
+        metric: "latency_p99_ms",
+        description: "p99 latency for product detail pages is 5.1 s (SLO 800 ms) for 4 minutes. Conversion rate dropping.",
+      },
+      truth: {
+        rootCauseServices: ["inventory-svc"],
+        acceptableCategories: ["config_change"],
+        causalChangeId: flag.id,
+        summary:
+          "Feature flag inventory.cache_key_v2 changed the stock cache key to include the request timestamp, so every lookup missed. inventory-svc fell through to catalog-db (~5x QPS, CPU 97%), filled Redis with single-use keys until maxmemory evictions also hit sessions and product keys, and product pages slowed to 5 s.",
+        keyEvidence: [
+          { type: "change", id: flag.id, label: "inventory.cache_key_v2 flag flip" },
+          { type: "metric", service: "inventory-svc", metric: "cache_hit_rate", label: "inventory cache hit rate collapse" },
+          { type: "metric", service: "catalog-db", metric: "queries_per_s", label: "catalog-db query surge" },
+          { type: "metric", service: "redis-cache", metric: "memory_used_pct", label: "redis memory filling up" },
+        ],
+      },
+    };
+  },
+};
+
 export const SCENARIOS: ScenarioDef[] = [
   checkoutTimeouts,
+  slowProductPages,
 ];
 
 export function getScenario(id: string): ScenarioDef | undefined {
