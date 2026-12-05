@@ -220,4 +220,167 @@ export const scanAnomalies = defineTool({
   },
 });
 
-export const ALL_TOOLS = [searchLogs, queryMetric, scanAnomalies];
+// ---------------------------------------------------------------------------
+// Traces
+// ---------------------------------------------------------------------------
+
+function criticalPath(trace: Trace): string {
+  const children = new Map<string | null, Span[]>();
+  for (const s of trace.spans) {
+    const list = children.get(s.parentId) ?? [];
+    list.push(s);
+    children.set(s.parentId, list);
+  }
+  const parts: string[] = [];
+  let node = (children.get(null) ?? [])[0];
+  let guard = 0;
+  while (node && guard++ < 12) {
+    parts.push(`${node.service}:${truncate(node.operation, 48)} ${Math.round(node.durationMs)}ms${node.status === "error" ? " ✗" : ""}`);
+    const kids = children.get(node.spanId) ?? [];
+    node = kids.sort((a, b) => b.durationMs - a.durationMs)[0];
+  }
+  return parts.join(" > ");
+}
+
+/** The deepest errored span — where the error originated. */
+function originError(trace: Trace): string | undefined {
+  const errored = trace.spans.filter((s) => s.status === "error");
+  const origin = errored.find((s) => !errored.some((c) => c.parentId === s.spanId));
+  return origin ? `${origin.service}: ${truncate(origin.error ?? "error", 160)}` : undefined;
+}
+
+export const searchTraces = defineTool({
+  name: "search_traces",
+  description:
+    "Search sampled distributed traces. Returns latency percentiles, error ratio, the hottest span operations (where time is spent), error origins (deepest failing span), and example traces with their critical path and refs (T-…).",
+  schema: z.object({
+    service: z.string().optional().describe("Only traces that touch this service."),
+    endpoint: z.string().optional().describe("Substring of the endpoint, e.g. checkout."),
+    status: z.enum(["error", "ok", "any"]).optional().describe("Default any."),
+    min_duration_ms: z.coerce.number().optional(),
+    start: timeArg("Start"),
+    end: timeArg("End"),
+    limit: z.coerce.number().optional().describe("Example traces (default 4, max 8)."),
+  }),
+  run(args, store) {
+    const service = args.service ? requireService(store, args.service) : undefined;
+    const { from, to } = timeWindow(store, args.start, args.end);
+    const limit = Math.max(1, Math.min(8, Math.round(args.limit ?? 4)));
+    const ep = args.endpoint?.toLowerCase();
+    const matches = store.traces.filter(
+      (t) =>
+        t.ts >= from &&
+        t.ts <= to &&
+        (!service || t.spans.some((s) => s.service === service)) &&
+        (!ep || t.endpoint.toLowerCase().includes(ep)) &&
+        (!args.status || args.status === "any" || t.status === args.status) &&
+        (args.min_duration_ms === undefined || t.durationMs >= args.min_duration_ms),
+    );
+    const durations = matches.map((t) => t.durationMs);
+
+    const ops = new Map<string, { total: number; count: number; errors: number }>();
+    const origins = new Map<string, number>();
+    for (const t of matches) {
+      for (const s of t.spans) {
+        const key = `${s.service} ${truncate(s.operation, 60)}`;
+        const o = ops.get(key) ?? { total: 0, count: 0, errors: 0 };
+        o.total += s.durationMs;
+        o.count++;
+        if (s.status === "error") o.errors++;
+        ops.set(key, o);
+      }
+      const origin = originError(t);
+      if (origin) origins.set(origin, (origins.get(origin) ?? 0) + 1);
+    }
+    const nonRoot = [...ops.entries()].filter(([k]) => !k.startsWith("web-gateway "));
+    const hot = nonRoot
+      .sort((a, b) => b[1].total - a[1].total)
+      .slice(0, 6)
+      .map(([k, v]) => ({ span: k, avg_ms: Math.round(v.total / v.count), calls: v.count, errors: v.errors }));
+
+    const sorted = [...matches].sort((a, b) => b.durationMs - a.durationMs);
+    const examples = [...sorted.filter((t) => t.status === "error").slice(0, Math.ceil(limit / 2)), ...sorted]
+      .filter((t, i, arr) => arr.findIndex((x) => x.id === t.id) === i)
+      .slice(0, limit);
+
+    return {
+      content: {
+        note: "Traces are head-sampled (~6/min).",
+        matched: matches.length,
+        error_ratio: matches.length ? round(matches.filter((t) => t.status === "error").length / matches.length, 3) : 0,
+        duration_p50_ms: Math.round(quantile(durations, 0.5)),
+        duration_p99_ms: Math.round(quantile(durations, 0.99)),
+        hottest_spans: hot,
+        error_origins: [...origins.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+          .map(([origin, count]) => ({ origin, count })),
+        examples: examples.map((t) => ({
+          ref: t.id,
+          time: store.fmt(t.ts, true),
+          endpoint: t.endpoint,
+          duration_ms: Math.round(t.durationMs),
+          status: t.status,
+          critical_path: criticalPath(t),
+          ...(t.status === "error" ? { origin_error: originError(t) } : {}),
+        })),
+      },
+      refs: examples.map((t) => t.id),
+      summary: `${matches.length} traces${service ? ` via ${service}` : ""}${ep ? ` on ${args.endpoint}` : ""}; p99 ${Math.round(quantile(durations, 0.99))}ms; top error origin: ${[...origins.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "none"}`,
+      services: service ? [service] : [...new Set(hot.map((h) => h.span.split(" ")[0]))].slice(0, 4),
+    };
+  },
+});
+
+export const getTrace = defineTool({
+  name: "get_trace",
+  description: "Show the full span tree of one trace (consecutive identical child calls are collapsed as ×N — useful for spotting N+1 query patterns).",
+  schema: z.object({ trace_id: z.string().describe("Trace ref, e.g. T-9f3a1c0b") }),
+  run(args, store) {
+    const id = args.trace_id.trim().replace(/^t-/i, "T-").toLowerCase().replace(/^t-/, "T-");
+    const trace = store.trace(id);
+    if (!trace) throw new ToolInputError(`Trace ${args.trace_id} not found. Use refs returned by search_traces.`);
+    const children = new Map<string | null, Span[]>();
+    for (const s of trace.spans) {
+      const list = children.get(s.parentId) ?? [];
+      list.push(s);
+      children.set(s.parentId, list);
+    }
+    const lines: string[] = [];
+    const walk = (parent: string | null, depth: number) => {
+      const kids = (children.get(parent) ?? []).sort((a, b) => a.startMs - b.startMs);
+      for (let i = 0; i < kids.length && lines.length < 45; i++) {
+        const s = kids[i];
+        let j = i;
+        while (j + 1 < kids.length && kids[j + 1].service === s.service && kids[j + 1].operation === s.operation && !children.has(kids[j + 1].spanId)) j++;
+        const n = j - i + 1;
+        const pad = "  ".repeat(depth);
+        if (n > 1) {
+          const avg = kids.slice(i, j + 1).reduce((a, b) => a + b.durationMs, 0) / n;
+          lines.push(`${pad}${s.service} ${truncate(s.operation, 80)} ×${n} (avg ${Math.round(avg)}ms each)`);
+          i = j;
+          continue;
+        }
+        lines.push(`${pad}${s.service} ${truncate(s.operation, 80)} ${Math.round(s.durationMs)}ms${s.status === "error" ? ` ERROR: ${truncate(s.error ?? "", 120)}` : ""}`);
+        walk(s.spanId, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return {
+      content: {
+        ref: trace.id,
+        time: store.fmt(trace.ts, true),
+        endpoint: trace.endpoint,
+        duration_ms: Math.round(trace.durationMs),
+        status: trace.status,
+        span_count: trace.spans.length,
+        tree: lines,
+      },
+      refs: [trace.id],
+      summary: `${trace.id} ${trace.endpoint} ${Math.round(trace.durationMs)}ms ${trace.status}`,
+      services: [...new Set(trace.spans.map((s) => s.service))],
+    };
+  },
+});
+
+export const ALL_TOOLS = [searchLogs, queryMetric, scanAnomalies, searchTraces, getTrace];
