@@ -1,7 +1,7 @@
 /**
  * Benchmark the agent team against scenario ground truth.
  *
- *   npm run eval -- --seeds 2 --mode standard [--scenarios a,b]
+ *   npm run eval -- --seeds 2 --mode standard [--scenarios a,b] [--record]
  *
  * Writes eval/results.json and eval/RESULTS.md. Every number comes from real
  * runs against the configured LLM — nothing is hand-entered.
@@ -11,6 +11,7 @@ import { gradeReport, type Grade } from "../src/lib/eval/grade";
 import { describeServerModels } from "../src/lib/llm/config";
 import type { RunMode } from "../src/lib/orchestrator/events";
 import { SCENARIOS } from "../src/lib/sim/scenarios";
+import { saveRecording } from "./recordings";
 import { runHeadless } from "./run-headless";
 
 try {
@@ -27,6 +28,7 @@ const seeds = Number(arg("seeds", "1"));
 const mode = arg("mode", "standard") as RunMode;
 const only = arg("scenarios", "").split(",").filter(Boolean);
 const seedBase = Number(arg("seed-base", "100"));
+const record = process.argv.includes("--record");
 
 interface Row {
   scenario: string;
@@ -74,6 +76,7 @@ async function main() {
           confidence: report.report.confidence,
         };
         row.grade = gradeReport(report.report, report.verification, truth, bundle);
+        if (record && status === "completed") console.log(`  recorded ${saveRecording(s.id, seed, events, bundle)}`);
         console.log(`  → ${row.grade.correct ? "CORRECT" : "WRONG"}: ${row.reported.service}/${row.reported.category}/${row.reported.change ?? "-"} (truth ${truth.rootCauseServices[0]}/${truth.causalChangeId ?? "-"}) recall=${row.grade.evidenceRecall.toFixed(2)}`);
       } else {
         row.error = done?.type === "run.failed" ? done.error : "no report";
