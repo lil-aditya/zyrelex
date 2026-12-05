@@ -55,7 +55,7 @@ flowchart LR
   UI -->|scenario / upload| API --> ORCH
   ORCH --> CMD & LOGS & MET & TRC & CHG & SKP & SCR
   LOGS & MET & TRC & CHG & SKP --> TOOLS --> STORE
-  Agents --> LLM --> GEM[Gemini 2.5 Flash / Flash-Lite<br/>+ optional OpenAI-compatible fallback]
+  Agents --> LLM --> GEM[Gemini 3.5 Flash / Flash-Lite<br/>+ optional OpenAI-compatible fallback]
   ORCH --> VERIFY --> STORE
   ORCH -->|typed RunEvents| API -->|SSE| R --> UI
   API --> RS[(Run store<br/>memory or Upstash Redis)]
@@ -219,7 +219,7 @@ All application code, prompts, agent logic and scenarios were written during the
 | [lucide-react](https://lucide.dev) | icons | ISC |
 | [Geist](https://vercel.com/font) font | typography | OFL |
 | [Vitest](https://vitest.dev), [tsx](https://tsx.is), ESLint, TypeScript | dev tooling | MIT / Apache-2.0 |
-| Google Gemini API (Gemini 2.5 Flash / Flash-Lite) | foundation models | Google API terms |
+| Google Gemini API (Gemini 3.5 Flash / Flash-Lite) | foundation models | Google API terms |
 | Upstash Redis REST API (optional) | run persistence | service terms |
 
 The project scaffold came from `create-next-app`. The chart colours follow a validated dark-surface palette.
