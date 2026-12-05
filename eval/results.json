@@ -1,0 +1,293 @@
+{
+  "generatedAt": "2026-12-05T22:32:34.781Z",
+  "mode": "standard",
+  "models": {
+    "gemini": true,
+    "smart": [
+      "gemini-3.5-flash",
+      "gemini-flash-lite-latest",
+      "gemini-3.1-flash-lite",
+      "gemini-flash-latest",
+      "gemini-3.5-flash-lite"
+    ],
+    "fast": [
+      "gemini-3.5-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3.1-flash-lite",
+      "gemini-flash-latest",
+      "gemini-3.5-flash"
+    ],
+    "fallback": null,
+    "rpmPerModel": 10
+  },
+  "summary": {
+    "runs": 10,
+    "completed": 10,
+    "rootCauseAccuracy": "100%",
+    "serviceAccuracy": "100%",
+    "meanEvidenceRecall": "0.83",
+    "meanCitationPrecision": "1.00",
+    "medianDurationS": 90,
+    "meanLlmCalls": "21.1"
+  },
+  "rows": [
+    {
+      "scenario": "checkout-timeouts",
+      "seed": 200,
+      "status": "completed",
+      "durationMs": 55894,
+      "llmCalls": 17,
+      "toolCalls": 18,
+      "tokens": 66099,
+      "retries": 0,
+      "reported": {
+        "service": "payments-svc",
+        "category": "code_regression",
+        "change": "C-5247",
+        "confidence": 0.99
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 1,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "checkout-timeouts",
+      "seed": 201,
+      "status": "completed",
+      "durationMs": 104425,
+      "llmCalls": 19,
+      "toolCalls": 25,
+      "tokens": 78694,
+      "retries": 1,
+      "reported": {
+        "service": "payments-svc",
+        "category": "code_regression",
+        "change": "C-9497",
+        "confidence": 0.99
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 1,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "slow-product-pages",
+      "seed": 200,
+      "status": "completed",
+      "durationMs": 76203,
+      "llmCalls": 15,
+      "toolCalls": 14,
+      "tokens": 54505,
+      "retries": 1,
+      "reported": {
+        "service": "inventory-svc",
+        "category": "config_change",
+        "change": "C-1408",
+        "confidence": 0.99
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "slow-product-pages",
+      "seed": 201,
+      "status": "completed",
+      "durationMs": 163854,
+      "llmCalls": 38,
+      "toolCalls": 49,
+      "tokens": 146235,
+      "retries": 1,
+      "reported": {
+        "service": "inventory-svc",
+        "category": "config_change",
+        "change": "C-5093",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "payment-auth-failures",
+      "seed": 200,
+      "status": "completed",
+      "durationMs": 65256,
+      "llmCalls": 19,
+      "toolCalls": 25,
+      "tokens": 78740,
+      "retries": 0,
+      "reported": {
+        "service": "payments-svc",
+        "category": "secret_or_credential",
+        "change": "C-7844",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "payment-auth-failures",
+      "seed": 201,
+      "status": "completed",
+      "durationMs": 89647,
+      "llmCalls": 22,
+      "toolCalls": 27,
+      "tokens": 89449,
+      "retries": 0,
+      "reported": {
+        "service": "payments-svc",
+        "category": "secret_or_credential",
+        "change": "C-2289",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "orders-intermittent-503",
+      "seed": 200,
+      "status": "completed",
+      "durationMs": 94902,
+      "llmCalls": 20,
+      "toolCalls": 22,
+      "tokens": 76674,
+      "retries": 1,
+      "reported": {
+        "service": "orders-svc",
+        "category": "code_regression",
+        "change": "C-1503",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 1,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "orders-intermittent-503",
+      "seed": 201,
+      "status": "completed",
+      "durationMs": 76883,
+      "llmCalls": 18,
+      "toolCalls": 21,
+      "tokens": 64530,
+      "retries": 0,
+      "reported": {
+        "service": "orders-svc",
+        "category": "resource_exhaustion",
+        "change": "C-8024",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 1,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "checkout-provider-errors",
+      "seed": 200,
+      "status": "completed",
+      "durationMs": 80377,
+      "llmCalls": 20,
+      "toolCalls": 19,
+      "tokens": 77441,
+      "retries": 0,
+      "reported": {
+        "service": "payment-provider",
+        "category": "dependency_failure",
+        "confidence": 0.99
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.6666666666666666,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "n/a",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "checkout-provider-errors",
+      "seed": 201,
+      "status": "completed",
+      "durationMs": 95303,
+      "llmCalls": 23,
+      "toolCalls": 24,
+      "tokens": 91310,
+      "retries": 0,
+      "reported": {
+        "service": "payment-provider",
+        "category": "dependency_failure",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.6666666666666666,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "n/a",
+        "correct": true
+      }
+    }
+  ]
+}

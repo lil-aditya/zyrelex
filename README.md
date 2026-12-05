@@ -133,7 +133,20 @@ Each scenario carries machine-checkable ground truth (root-cause service, accept
 npm run eval -- --seeds 2 --mode standard     # needs GEMINI_API_KEY
 ```
 
-The harness runs every scenario × seed through the full agent team and grades each report deterministically (`src/lib/eval/grade.ts`): correct root-cause service, acceptable category, correct triggering change (or correctly *none*), key-evidence recall, and citation precision. Results are written to `eval/RESULTS.md` and `eval/results.json`. **Only numbers produced by this script are reported. If `eval/RESULTS.md` is absent, no benchmark has been run yet.**
+The harness runs every scenario × seed through the full agent team and grades each report deterministically (`src/lib/eval/grade.ts`): correct root-cause service, acceptable category, correct triggering change (or correctly *none*), key-evidence recall, and citation precision. Results are written to `eval/RESULTS.md` and `eval/results.json`. Only numbers produced by this script are reported.
+
+**Latest results** (2026-12-06, `standard` mode, Gemini 3.5 Flash + 3.5 Flash-Lite, 5 scenarios × 2 unseen seeds; full table in [`eval/RESULTS.md`](eval/RESULTS.md)):
+
+| Metric | Result |
+| --- | --- |
+| Correct root cause (service + category + exact triggering change, or correctly none) | **10 / 10** |
+| Citations that resolve in the telemetry | **100%** |
+| Causality check (trigger precedes first anomaly) | ok in 8 / 8 runs that claimed a trigger |
+| Key-evidence recall | 0.83 |
+| Median wall-clock per investigation | 90 s (max 164 s) |
+| Mean LLM calls per investigation | 21.1 |
+
+This includes both red-herring traps: the innocent payments deploy 4 minutes before an external provider outage, and a memory leak deployed ~35 minutes before its symptoms. Caveat: 10 runs over 5 scenarios written by the author is a small sample, not a general benchmark of incident-response ability. The ten runs are bundled as replays (**Recorded investigations** on the landing page, `public/recordings/`).
 
 ## Running locally
 

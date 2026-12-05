@@ -1,0 +1,82 @@
+[
+  {
+    "file": "checkout-timeouts-200",
+    "title": "Checkout timeouts during lunch peak",
+    "rootCause": "payments-svc · code regression",
+    "durationMs": 55871,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:18:27.900Z"
+  },
+  {
+    "file": "checkout-timeouts-201",
+    "title": "Checkout timeouts during lunch peak",
+    "rootCause": "payments-svc · code regression",
+    "durationMs": 104405,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:20:12.335Z"
+  },
+  {
+    "file": "slow-product-pages-200",
+    "title": "Product pages crawling",
+    "rootCause": "inventory-svc · config change",
+    "durationMs": 76153,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:21:28.542Z"
+  },
+  {
+    "file": "slow-product-pages-201",
+    "title": "Product pages crawling",
+    "rootCause": "inventory-svc · config change",
+    "durationMs": 163836,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:24:12.399Z"
+  },
+  {
+    "file": "payment-auth-failures-200",
+    "title": "Checkouts failing, payments fast but wrong",
+    "rootCause": "payments-svc · secret or credential",
+    "durationMs": 65237,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:25:17.658Z"
+  },
+  {
+    "file": "payment-auth-failures-201",
+    "title": "Checkouts failing, payments fast but wrong",
+    "rootCause": "payments-svc · secret or credential",
+    "durationMs": 89637,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:26:47.306Z"
+  },
+  {
+    "file": "orders-intermittent-503-200",
+    "title": "Intermittent 503s on order APIs",
+    "rootCause": "orders-svc · code regression",
+    "durationMs": 94890,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:28:22.211Z"
+  },
+  {
+    "file": "orders-intermittent-503-201",
+    "title": "Intermittent 503s on order APIs",
+    "rootCause": "orders-svc · resource exhaustion",
+    "durationMs": 76876,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:29:39.096Z"
+  },
+  {
+    "file": "checkout-provider-errors-200",
+    "title": "Checkout errors right after a payments deploy",
+    "rootCause": "payment-provider · dependency failure",
+    "durationMs": 80361,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:30:59.475Z"
+  },
+  {
+    "file": "checkout-provider-errors-201",
+    "title": "Checkout errors right after a payments deploy",
+    "rootCause": "payment-provider · dependency failure",
+    "durationMs": 95291,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-05T22:32:34.780Z"
+  }
+]
