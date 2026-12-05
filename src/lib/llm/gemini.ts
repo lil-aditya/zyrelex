@@ -33,6 +33,8 @@ export interface GeminiOptions {
   model: string;
   timeoutMs?: number;
   thinkingBudget?: number;
+  /** Gemini 3+ only: "low" | "medium" | "high" (ignored for older models). */
+  thinkingLevel?: string;
   fetchImpl?: typeof fetch;
 }
 
@@ -43,6 +45,7 @@ export class GeminiProvider implements LLMProvider {
   private readonly apiKey: string;
   private readonly timeoutMs: number;
   private readonly thinkingBudget?: number;
+  private readonly thinkingLevel?: string;
   private readonly fetchImpl: typeof fetch;
 
   constructor(opts: GeminiOptions) {
@@ -50,6 +53,7 @@ export class GeminiProvider implements LLMProvider {
     this.model = opts.model;
     this.timeoutMs = opts.timeoutMs ?? 90_000;
     this.thinkingBudget = opts.thinkingBudget;
+    this.thinkingLevel = opts.thinkingLevel;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.key = `gemini:${opts.model}:${hashString(opts.apiKey).toString(16)}`;
   }
@@ -89,14 +93,21 @@ export class GeminiProvider implements LLMProvider {
     return out;
   }
 
+  private thinkingConfig(): Record<string, unknown> | undefined {
+    if (this.thinkingLevel && this.needsSignatures) return { thinkingLevel: this.thinkingLevel };
+    if (this.thinkingBudget !== undefined) return { thinkingBudget: this.thinkingBudget };
+    return undefined;
+  }
+
   buildBody(req: LLMRequest): Record<string, unknown> {
+    const thinking = this.thinkingConfig();
     const body: Record<string, unknown> = {
       systemInstruction: { parts: [{ text: req.system }] },
       contents: this.toContents(req.messages),
       generationConfig: {
         temperature: req.temperature ?? 0.2,
-        maxOutputTokens: req.maxOutputTokens ?? 4096,
-        ...(this.thinkingBudget !== undefined ? { thinkingConfig: { thinkingBudget: this.thinkingBudget } } : {}),
+        maxOutputTokens: req.maxOutputTokens ?? 8192,
+        ...(thinking ? { thinkingConfig: thinking } : {}),
       },
     };
     if (req.tools?.length) {

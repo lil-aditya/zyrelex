@@ -8,10 +8,12 @@ import type { LLMProvider, ModelRole } from "./types";
  * bring-your-own Gemini key supplied by the visitor for a single run).
  *
  *   GEMINI_API_KEY            server key (free tier works)
- *   GEMINI_MODEL_SMART        commander / skeptic / scribe   (default gemini-2.5-flash)
- *   GEMINI_MODEL_FAST         specialists                     (default gemini-2.5-flash-lite)
+ *   GEMINI_MODEL_SMART        commander / skeptic / scribe   (default gemini-3.5-flash)
+ *   GEMINI_MODEL_FAST         specialists                     (default gemini-3.5-flash-lite)
  *   GEMINI_FALLBACK_MODELS    extra Gemini models tried after the above (comma separated)
- *   GEMINI_THINKING_BUDGET    optional thinking budget (tokens)
+ *   GEMINI_THINKING_LEVEL     Gemini 3 thinking level for the smart role (default low)
+ *   GEMINI_THINKING_LEVEL_FAST  thinking level for specialists (default: model default)
+ *   GEMINI_THINKING_BUDGET    thinking budget (tokens) for pre-Gemini-3 models
  *   OPENAI_COMPAT_BASE_URL / OPENAI_COMPAT_API_KEY / OPENAI_COMPAT_MODEL
  *                             optional fallback (Groq, OpenRouter, OpenAI, Ollama…)
  *   LLM_RPM                   requests/minute per model target (default 10)
@@ -23,9 +25,12 @@ const env = (k: string) => {
   return v && v.trim() ? v.trim() : undefined;
 };
 
-export const DEFAULT_SMART = "gemini-2.5-flash";
-export const DEFAULT_FAST = "gemini-2.5-flash-lite";
-const DEFAULT_FALLBACKS = ["gemini-flash-latest", "gemini-flash-lite-latest"];
+// Measured 2026-12-06 with forced function calling: 3.5 Flash (thinking low)
+// ~2.3 s, 3.5 Flash-Lite ~0.9 s. Gemini 2.5 is no longer offered to new keys;
+// the "-latest" aliases remain as fallbacks.
+export const DEFAULT_SMART = "gemini-3.5-flash";
+export const DEFAULT_FAST = "gemini-3.5-flash-lite";
+const DEFAULT_FALLBACKS = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-flash-latest"];
 
 export interface ProviderConfig {
   byokKey?: string;
@@ -42,9 +47,18 @@ function buildChain(role: ModelRole, cfg: ProviderConfig): LLMProvider[] {
   const out: LLMProvider[] = [];
   const geminiKey = cfg.byokKey ?? env("GEMINI_API_KEY") ?? env("GOOGLE_API_KEY");
   const thinking = env("GEMINI_THINKING_BUDGET");
+  const level = role === "smart" ? env("GEMINI_THINKING_LEVEL") ?? "low" : env("GEMINI_THINKING_LEVEL_FAST");
   if (geminiKey) {
     for (const model of geminiModels(role)) {
-      out.push(new GeminiProvider({ apiKey: geminiKey, model, thinkingBudget: thinking !== undefined ? Number(thinking) : undefined }));
+      out.push(
+        new GeminiProvider({
+          apiKey: geminiKey,
+          model,
+          thinkingBudget: thinking !== undefined ? Number(thinking) : undefined,
+          // Lite models answer well without extended thinking; keep them fast.
+          thinkingLevel: /lite/.test(model) ? env("GEMINI_THINKING_LEVEL_FAST") : level,
+        }),
+      );
     }
   }
   // A visitor's own key never falls back onto the server's paid/limited keys.
