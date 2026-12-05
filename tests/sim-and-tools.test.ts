@@ -119,6 +119,19 @@ describe("guardrails and grading", () => {
     expect(g.correct).toBe(false);
   });
 
+  it("does not mistake a pre-incident blip cited as ruled-out evidence for the first symptom", () => {
+    const sc = runScenario("payment-auth-failures", 100);
+    const st = new TelemetryStore(sc.bundle);
+    const r: IncidentReport = {
+      ...base,
+      root_cause: { service: "payments-svc", category: "secret_or_credential", causal_change: sc.truth.causalChangeId!, description: "d", mechanism: ["a"] },
+      impact: { ...base.impact, affected_services: ["payments-svc", "orders-svc"] },
+      // the vacuum blip on payments-db ~24 min earlier, cited only to rule it out
+      evidence: [{ ref: "M:payments-db/query_latency_ms", why_it_matters: "ruled out: transient vacuum" }, { ref: "M:payments-svc/provider_error_rate", why_it_matters: "401s" }],
+    };
+    expect(verifyReport(st, r).causality.status).toBe("ok");
+  });
+
   it("detects a cause-after-effect claim", () => {
     const late = bundle.changes.find((c) => c.ts > bundle.alert.firedAt);
     if (!late) return;

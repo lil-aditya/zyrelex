@@ -25,20 +25,30 @@ export function annotateFindings(store: TelemetryStore, findings: Finding[]) {
   return findings.map((f) => ({ ...f, ...splitRefs(store, f.evidence) }));
 }
 
-/** Earliest sustained shift among the alert metric and cited metric refs. */
-export function symptomOnset(store: TelemetryStore, metricRefs: string[]): { ts: number; ref: string } | null {
+function onsetOf(store: TelemetryStore, ref: string): { ts: number; ref: string } | null {
+  if (!ref.startsWith("M:")) return null;
+  const [svc, metric] = ref.slice(2).split("/");
+  const s = store.series(svc, metric);
+  if (!s) return null;
+  const shift = detectShift(s.points, { baselineEnd: baselineLength(s.points.length), ratio: METRIC_META[metric]?.ratio });
+  return shift ? { ts: store.start + shift.onsetIndex * store.stepMs, ref } : null;
+}
+
+/**
+ * When did the symptom being explained begin? The alerting metric's own
+ * sustained shift is authoritative. Only when it has none (e.g. bursty
+ * errors) do we fall back to the earliest shift among the given metric refs —
+ * callers pass refs on the root-cause / affected services, so an unrelated
+ * blip cited only to rule it out cannot masquerade as the first symptom.
+ */
+export function symptomOnset(store: TelemetryStore, fallbackRefs: string[]): { ts: number; ref: string } | null {
   const a = store.bundle.alert;
-  const candidates = [...(a.metric ? [`M:${a.service}/${a.metric}`] : []), ...metricRefs];
+  const own = a.metric ? onsetOf(store, `M:${a.service}/${a.metric}`) : null;
+  if (own) return own;
   let best: { ts: number; ref: string } | null = null;
-  for (const ref of candidates) {
-    if (!ref.startsWith("M:")) continue;
-    const [svc, metric] = ref.slice(2).split("/");
-    const s = store.series(svc, metric);
-    if (!s) continue;
-    const shift = detectShift(s.points, { baselineEnd: baselineLength(s.points.length), ratio: METRIC_META[metric]?.ratio });
-    if (!shift) continue;
-    const ts = store.start + shift.onsetIndex * store.stepMs;
-    if (!best || ts < best.ts) best = { ts, ref };
+  for (const ref of fallbackRefs) {
+    const o = onsetOf(store, ref);
+    if (o && (!best || o.ts < best.ts)) best = o;
   }
   return best;
 }
@@ -60,7 +70,8 @@ export function verifyReport(store: TelemetryStore, report: IncidentReport): Ver
     if (!change) {
       causality = { status: "violation", detail: `Claimed trigger ${report.root_cause.causal_change} does not exist in the change log.` };
     } else {
-      const onset = symptomOnset(store, verified.filter((r) => r.startsWith("M:")));
+      const relevant = new Set([report.root_cause.service, ...report.impact.affected_services].map((s) => s.trim().toLowerCase()));
+      const onset = symptomOnset(store, verified.filter((r) => r.startsWith("M:") && relevant.has(r.slice(2).split("/")[0])));
       if (!onset) causality = { status: "n/a", detail: `No sustained metric shift found to compare with ${change.id}.` };
       else {
         const lagMin = Math.round((onset.ts - change.ts) / 60_000);
