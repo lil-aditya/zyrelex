@@ -1,0 +1,107 @@
+import { z } from "zod";
+import { METRIC_META } from "../sim/topology";
+import { LOG_LEVEL_RANK, type LogEntry, type LogLevel, type Span, type Trace } from "../sim/types";
+import { baselineLength, detectShift, downsample, formatRelChange, quantile, round } from "../telemetry/analysis";
+import type { TelemetryStore } from "../telemetry/store";
+import { requireService, signature, timeWindow, truncate } from "./common";
+import { defineTool, ToolInputError } from "./types";
+
+const timeArg = (what: string) => z.string().optional().describe(`${what} as HH:MM (UTC) on the incident date. Defaults to the ${what === "Start" ? "beginning" : "end"} of the telemetry window.`);
+const LEVELS = ["DEBUG", "INFO", "WARN", "ERROR", "FATAL"] as const;
+
+// ---------------------------------------------------------------------------
+// Logs
+// ---------------------------------------------------------------------------
+
+export const searchLogs = defineTool({
+  name: "search_logs",
+  description:
+    "Search structured service logs. Returns match counts, a 5-minute histogram (when did it start?), the most frequent message signatures, and example lines with evidence refs (L-…). Use `contains` for case-insensitive text match; separate alternatives with |.",
+  schema: z.object({
+    service: z.string().optional().describe("Service id, e.g. payments-svc. Omit to search all services."),
+    min_level: z.enum(LEVELS).optional().describe("Minimum severity. Default WARN."),
+    contains: z.string().optional().describe("Case-insensitive substring filter; use a|b for OR."),
+    start: timeArg("Start"),
+    end: timeArg("End"),
+    limit: z.coerce.number().optional().describe("Max example lines (default 8, max 20)."),
+  }),
+  run(args, store) {
+    const { from, to } = timeWindow(store, args.start, args.end);
+    const service = args.service ? requireService(store, args.service) : undefined;
+    const minRank = LOG_LEVEL_RANK[(args.min_level ?? "WARN") as LogLevel];
+    const needles = args.contains
+      ? args.contains
+          .toLowerCase()
+          .split("|")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const limit = Math.max(1, Math.min(20, Math.round(args.limit ?? 8)));
+
+    const matches = store.logs.filter(
+      (l) =>
+        l.ts >= from &&
+        l.ts <= to &&
+        (!service || l.service === service) &&
+        LOG_LEVEL_RANK[l.level] >= minRank &&
+        (needles.length === 0 || needles.some((n) => l.message.toLowerCase().includes(n))),
+    );
+
+    // Signature groups.
+    const groups = new Map<string, { sig: string; service: string; level: LogLevel; count: number; first: LogEntry; last: LogEntry }>();
+    for (const l of matches) {
+      const key = `${l.service}|${l.level}|${signature(l.message)}`;
+      const g = groups.get(key);
+      if (g) {
+        g.count++;
+        g.last = l;
+      } else groups.set(key, { sig: signature(l.message), service: l.service, level: l.level, count: 1, first: l, last: l });
+    }
+    const top = [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 8);
+
+    // 5-minute histogram over the requested window.
+    const bucketMs = 5 * 60_000;
+    const histogram: Record<string, number> = {};
+    for (let t = from - (from % bucketMs); t <= to; t += bucketMs) histogram[store.fmt(t)] = 0;
+    for (const l of matches) {
+      const k = store.fmt(l.ts - (l.ts % bucketMs));
+      if (k in histogram) histogram[k]++;
+    }
+
+    // Examples: first occurrence of each top signature, then most recent lines.
+    const picked = new Map<string, LogEntry>();
+    for (const g of top) if (picked.size < limit) picked.set(g.first.id, g.first);
+    for (let i = matches.length - 1; i >= 0 && picked.size < limit; i--) picked.set(matches[i].id, matches[i]);
+    const examples = [...picked.values()].sort((a, b) => a.ts - b.ts);
+
+    return {
+      content: {
+        total_matches: matches.length,
+        window: `${store.fmt(from)}-${store.fmt(to)} UTC`,
+        histogram_5min: matches.length ? histogram : undefined,
+        top_signatures: top.map((g) => ({
+          service: g.service,
+          level: g.level,
+          count: g.count,
+          first_seen: store.fmt(g.first.ts, true),
+          last_seen: store.fmt(g.last.ts, true),
+          example_ref: g.first.id,
+          signature: g.sig,
+        })),
+        lines: examples.map((l) => ({
+          ref: l.id,
+          time: store.fmt(l.ts, true),
+          service: l.service,
+          level: l.level,
+          message: truncate(l.message),
+          ...(l.traceId ? { trace: l.traceId } : {}),
+        })),
+      },
+      refs: examples.map((l) => l.id),
+      summary: `${matches.length} log lines${service ? ` in ${service}` : ""}${needles.length ? ` matching "${args.contains}"` : ""}; ${groups.size} distinct signatures`,
+      services: service ? [service] : [...new Set(top.map((g) => g.service))],
+    };
+  },
+});
+
+export const ALL_TOOLS = [searchLogs];
