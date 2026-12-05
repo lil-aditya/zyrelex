@@ -1,26 +1,96 @@
 @import "tailwindcss";
 
+/* WarRoom is a dark-first operations console. Chart colours are validated
+   against the dark surface (see dataviz reference palette). */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
+  --bg: #0b0d10;
+  --surface-1: #121519;
+  --surface-2: #181c21;
+  --surface-3: #20252c;
+  --border: #2a3038;
+  --text-primary: #e8eaed;
+  --text-secondary: #9aa3ad;
+  --text-muted: #6b7480;
+  --series-1: #338ced;
+  --good: #0aac23;
+  --warning: #fbb315;
+  --serious: #f18a59;
+  --critical: #dc3c3d;
+  --accent: #7c8cff;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-bg: var(--bg);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--border);
+  --color-ink: var(--text-primary);
+  --color-ink-2: var(--text-secondary);
+  --color-ink-3: var(--text-muted);
+  --color-series: var(--series-1);
+  --color-good: var(--good);
+  --color-warn: var(--warning);
+  --color-serious: var(--serious);
+  --color-crit: var(--critical);
+  --color-accent: var(--accent);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html,
+body {
+  background: var(--bg);
+  color: var(--text-primary);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--accent) 45%, transparent);
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
+}
+
+@keyframes pulse-ring {
+  0% {
+    stroke-opacity: 0.9;
+    stroke-width: 2;
+  }
+  100% {
+    stroke-opacity: 0;
+    stroke-width: 10;
+  }
+}
+.pulse-ring {
+  animation: pulse-ring 1.4s ease-out infinite;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.fade-in {
+  animation: fade-in 0.25s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-ring,
+  .fade-in,
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
+  }
 }
