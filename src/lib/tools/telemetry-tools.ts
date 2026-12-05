@@ -104,4 +104,120 @@ export const searchLogs = defineTool({
   },
 });
 
-export const ALL_TOOLS = [searchLogs];
+// ---------------------------------------------------------------------------
+// Metrics
+// ---------------------------------------------------------------------------
+
+export const queryMetric = defineTool({
+  name: "query_metric",
+  description:
+    "Fetch one metric time series (1-minute resolution, downsampled to ≤30 points) with baseline median, min/max, detected onset of a sustained shift, and the evidence ref M:<service>/<metric>.",
+  schema: z.object({
+    service: z.string().describe("Service id, e.g. payments-db"),
+    metric: z.string().describe("Metric name, e.g. queries_per_s (see topology for each service's metrics)"),
+    start: timeArg("Start"),
+    end: timeArg("End"),
+  }),
+  run(args, store) {
+    const service = requireService(store, args.service);
+    const metric = args.metric.trim();
+    const series = store.series(service, metric);
+    if (!series) {
+      const available = store.services.get(service)?.metrics ?? [];
+      throw new ToolInputError(`Metric "${metric}" not found for ${service}. Available: ${available.join(", ")}`);
+    }
+    const { from, to } = timeWindow(store, args.start, args.end);
+    const i0 = Math.max(0, store.minuteIndex(from));
+    const i1 = Math.min(series.points.length, Math.max(i0 + 1, store.minuteIndex(to) + 1));
+    const slice = series.points.slice(i0, i1);
+    const meta = METRIC_META[metric];
+    const shift = detectShift(series.points, { baselineEnd: baselineLength(series.points.length), ratio: meta?.ratio });
+    const ds = downsample(slice, 30, metric === "pod_restarts" ? "max" : "mean");
+    const decimals = meta?.decimals ?? 2;
+    const ref = `M:${service}/${metric}`;
+    const base = shift?.baselineMedian ?? quantile(series.points.slice(0, baselineLength(series.points.length)), 0.5);
+
+    return {
+      content: {
+        ref,
+        unit: series.unit,
+        description: meta?.description,
+        resolution: ds.factor === 1 ? "1m" : `${ds.factor}m avg`,
+        baseline_median: round(base, decimals),
+        window_min: round(Math.min(...slice), decimals),
+        window_max: round(Math.max(...slice), decimals),
+        last: round(slice[slice.length - 1], decimals),
+        sustained_shift: shift
+          ? {
+              onset: store.fmt(store.start + shift.onsetIndex * store.stepMs),
+              direction: shift.direction,
+              peak: round(shift.peak, decimals),
+              change: formatRelChange(shift.relChange),
+            }
+          : "none detected",
+        points: ds.values.map((v, i) => [store.fmt(store.start + (i0 + i * ds.factor) * store.stepMs), round(v, decimals)]),
+      },
+      refs: [ref],
+      summary: shift
+        ? `${ref}: ${shift.direction} ${formatRelChange(shift.relChange)} from ${store.fmt(store.start + shift.onsetIndex * store.stepMs)}`
+        : `${ref}: no sustained shift`,
+      services: [service],
+    };
+  },
+});
+
+export const scanAnomalies = defineTool({
+  name: "scan_anomalies",
+  description:
+    "Scan every metric of every service (or one service) for sustained level shifts versus the baseline window. Returns anomalies ordered by onset time — the earliest shifts are often closest to the cause.",
+  schema: z.object({
+    service: z.string().optional().describe("Restrict to one service."),
+    start: timeArg("Start"),
+    end: timeArg("End"),
+    limit: z.coerce.number().optional().describe("Max anomalies (default 14, max 25)."),
+  }),
+  run(args, store) {
+    const service = args.service ? requireService(store, args.service) : undefined;
+    const { from, to } = timeWindow(store, args.start, args.end);
+    const limit = Math.max(1, Math.min(25, Math.round(args.limit ?? 14)));
+    const found: Array<{ ref: string; onsetTs: number; score: number; row: Record<string, unknown> }> = [];
+    for (const s of store.metrics) {
+      if (service && s.service !== service) continue;
+      const meta = METRIC_META[s.metric];
+      const shift = detectShift(s.points, { baselineEnd: baselineLength(s.points.length), ratio: meta?.ratio });
+      if (!shift) continue;
+      const onsetTs = store.start + shift.onsetIndex * store.stepMs;
+      if (onsetTs < from || onsetTs > to) continue;
+      const d = meta?.decimals ?? 2;
+      const ref = `M:${s.service}/${s.metric}`;
+      found.push({
+        ref,
+        onsetTs,
+        score: shift.score,
+        row: {
+          ref,
+          onset: store.fmt(onsetTs),
+          direction: shift.direction,
+          baseline: round(shift.baselineMedian, d),
+          peak: round(shift.peak, d),
+          change: formatRelChange(shift.relChange),
+          strength: Math.round(shift.score),
+        },
+      });
+    }
+    // Keep the strongest, then present chronologically.
+    const kept = found.sort((a, b) => b.score - a.score).slice(0, limit).sort((a, b) => a.onsetTs - b.onsetTs || b.score - a.score);
+    return {
+      content: {
+        method: "robust z-score vs first 20 min baseline; onset = first of 3 consecutive minutes beyond 4 sigma",
+        total_anomalous_series: found.length,
+        anomalies: kept.map((k) => k.row),
+      },
+      refs: kept.map((k) => k.ref),
+      summary: `${found.length} anomalous series${service ? ` in ${service}` : ""}; earliest ${kept[0] ? `${kept[0].ref} @ ${store.fmt(kept[0].onsetTs)}` : "n/a"}`,
+      services: [...new Set(kept.map((k) => k.ref.slice(2).split("/")[0]))],
+    };
+  },
+});
+
+export const ALL_TOOLS = [searchLogs, queryMetric, scanAnomalies];
