@@ -1,0 +1,126 @@
+/**
+ * Benchmark the agent team against scenario ground truth.
+ *
+ *   npm run eval -- --seeds 2 --mode standard [--scenarios a,b]
+ *
+ * Writes eval/results.json and eval/RESULTS.md. Every number comes from real
+ * runs against the configured LLM — nothing is hand-entered.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { gradeReport, type Grade } from "../src/lib/eval/grade";
+import { describeServerModels } from "../src/lib/llm/config";
+import type { RunMode } from "../src/lib/orchestrator/events";
+import { SCENARIOS } from "../src/lib/sim/scenarios";
+import { runHeadless } from "./run-headless";
+
+try {
+  process.loadEnvFile(".env.local");
+} catch {
+  /* no .env.local — rely on the environment */
+}
+
+const arg = (name: string, def: string) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : def;
+};
+const seeds = Number(arg("seeds", "1"));
+const mode = arg("mode", "standard") as RunMode;
+const only = arg("scenarios", "").split(",").filter(Boolean);
+const seedBase = Number(arg("seed-base", "100"));
+
+interface Row {
+  scenario: string;
+  seed: number;
+  status: string;
+  durationMs: number;
+  llmCalls: number;
+  toolCalls: number;
+  tokens: number;
+  retries: number;
+  reported?: { service: string; category: string; change?: string; confidence: number };
+  grade?: Grade;
+  error?: string;
+}
+
+async function main() {
+  const rows: Row[] = [];
+  const list = SCENARIOS.filter((s) => !only.length || only.includes(s.id));
+  console.log(`WarRoom eval: ${list.length} scenarios × ${seeds} seeds, mode=${mode}`);
+  console.log(`models: ${JSON.stringify(describeServerModels())}`);
+  for (const s of list) {
+    for (let k = 0; k < seeds; k++) {
+      const seed = seedBase + k;
+      console.log(`\n▶ ${s.id} seed=${seed}`);
+      const t0 = Date.now();
+      const { status, events, bundle, truth } = await runHeadless(s.id, seed, mode, true);
+      const done = events.findLast((e) => e.type === "run.completed" || e.type === "run.failed");
+      const stats = done && "stats" in done ? done.stats : undefined;
+      const report = events.find((e) => e.type === "report");
+      const row: Row = {
+        scenario: s.id,
+        seed,
+        status,
+        durationMs: Date.now() - t0,
+        llmCalls: stats?.llmCalls ?? 0,
+        toolCalls: stats?.toolCalls ?? 0,
+        tokens: (stats?.inputTokens ?? 0) + (stats?.outputTokens ?? 0),
+        retries: stats?.retries ?? 0,
+      };
+      if (report?.type === "report") {
+        row.reported = {
+          service: report.report.root_cause.service,
+          category: report.report.root_cause.category,
+          change: report.report.root_cause.causal_change,
+          confidence: report.report.confidence,
+        };
+        row.grade = gradeReport(report.report, report.verification, truth, bundle);
+        console.log(`  → ${row.grade.correct ? "CORRECT" : "WRONG"}: ${row.reported.service}/${row.reported.category}/${row.reported.change ?? "-"} (truth ${truth.rootCauseServices[0]}/${truth.causalChangeId ?? "-"}) recall=${row.grade.evidenceRecall.toFixed(2)}`);
+      } else {
+        row.error = done?.type === "run.failed" ? done.error : "no report";
+        console.log(`  → FAILED: ${row.error}`);
+      }
+      rows.push(row);
+    }
+  }
+
+  const graded = rows.filter((r) => r.grade);
+  const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "n/a");
+  const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+  const summary = {
+    runs: rows.length,
+    completed: graded.length,
+    rootCauseAccuracy: pct(graded.filter((r) => r.grade!.correct).length, rows.length),
+    serviceAccuracy: pct(graded.filter((r) => r.grade!.rootCauseService).length, rows.length),
+    meanEvidenceRecall: avg(graded.map((r) => r.grade!.evidenceRecall)).toFixed(2),
+    meanCitationPrecision: avg(graded.map((r) => r.grade!.citationPrecision)).toFixed(2),
+    medianDurationS: Math.round([...rows.map((r) => r.durationMs)].sort((a, b) => a - b)[Math.floor(rows.length / 2)] / 1000),
+    meanLlmCalls: avg(rows.map((r) => r.llmCalls)).toFixed(1),
+  };
+
+  mkdirSync("eval", { recursive: true });
+  writeFileSync("eval/results.json", JSON.stringify({ generatedAt: new Date().toISOString(), mode, models: describeServerModels(), summary, rows }, null, 2));
+  const md = [
+    `# WarRoom eval results`,
+    ``,
+    `Generated ${new Date().toISOString()} · mode \`${mode}\` · ${rows.length} runs · models: smart \`${describeServerModels().smart[0]}\`, fast \`${describeServerModels().fast[0]}\``,
+    ``,
+    `| Metric | Value |`,
+    `| --- | --- |`,
+    ...Object.entries(summary).map(([k, v]) => `| ${k} | ${v} |`),
+    ``,
+    `| Scenario | Seed | Status | Reported root cause | Correct | Evidence recall | Citations valid | Causality | LLM calls | Time |`,
+    `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |`,
+    ...rows.map(
+      (r) =>
+        `| ${r.scenario} | ${r.seed} | ${r.status} | ${r.reported ? `${r.reported.service} · ${r.reported.category}${r.reported.change ? ` · ${r.reported.change}` : ""}` : r.error ?? ""} | ${r.grade ? (r.grade.correct ? "✅" : "❌") : "—"} | ${r.grade ? r.grade.evidenceRecall.toFixed(2) : "—"} | ${r.grade ? r.grade.citationPrecision.toFixed(2) : "—"} | ${r.grade?.causality ?? "—"} | ${r.llmCalls} | ${Math.round(r.durationMs / 1000)}s |`,
+    ),
+    ``,
+  ].join("\n");
+  writeFileSync("eval/RESULTS.md", md);
+  console.log(`\n${md}`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
