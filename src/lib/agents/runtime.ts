@@ -1,0 +1,174 @@
+import type { z } from "zod";
+import type { LLMClient } from "../llm/client";
+import { cleanArgs, formatZodError, zodToToolSpec } from "../llm/schema";
+import type { ChatMessage, ModelRole } from "../llm/types";
+import type { RunEventBody } from "../orchestrator/events";
+import type { TelemetryStore } from "../telemetry/store";
+import { ToolInputError, type ToolDef } from "../tools/types";
+
+export type Emit = (event: RunEventBody) => void;
+
+/** Shared run budget: caps cost and keeps the run inside the platform timeout. */
+export class Budget {
+  llmCalls = 0;
+  toolCalls = 0;
+  constructor(
+    readonly maxLlmCalls: number,
+    readonly maxToolCalls: number,
+    readonly deadline: number,
+  ) {}
+
+  get msLeft() {
+    return this.deadline - Date.now();
+  }
+  /** Agents should stop exploring and submit what they have. */
+  shouldWrapUp(reserveMs = 70_000, reserveCalls = 4) {
+    return this.msLeft < reserveMs || this.llmCalls >= this.maxLlmCalls - reserveCalls;
+  }
+  get llmExhausted() {
+    return this.llmCalls >= this.maxLlmCalls || this.msLeft < 20_000;
+  }
+  get toolsExhausted() {
+    return this.toolCalls >= this.maxToolCalls;
+  }
+}
+
+export interface AgentContext {
+  llm: LLMClient;
+  store: TelemetryStore;
+  emit: Emit;
+  signal: AbortSignal;
+  budget: Budget;
+}
+
+export interface FinalSpec<S extends z.ZodType> {
+  name: string;
+  description: string;
+  schema: S;
+}
+
+export interface AgentOptions<S extends z.ZodType> {
+  agentId: string;
+  model: ModelRole;
+  system: string;
+  prompt: string;
+  tools: ToolDef[];
+  final: FinalSpec<S>;
+  maxSteps: number;
+  temperature?: number;
+}
+
+export class AgentError extends Error {}
+
+/**
+ * ReAct-style tool loop. The agent may call investigation tools for up to
+ * `maxSteps` turns; on the last turn (or when the budget says wrap up) only
+ * the submit function is offered and the call is forced. Output arguments
+ * are zod-validated, with up to two repair rounds.
+ */
+export async function runAgent<S extends z.ZodType>(ctx: AgentContext, opts: AgentOptions<S>): Promise<z.infer<S>> {
+  const toolSpecs = opts.tools.map((t) => zodToToolSpec(t.name, t.description, t.schema));
+  const finalSpec = zodToToolSpec(opts.final.name, opts.final.description, opts.final.schema);
+  const messages: ChatMessage[] = [{ role: "user", text: opts.prompt }];
+  let repairs = 0;
+  let nudges = 0;
+
+  for (let step = 1; step <= opts.maxSteps + 4; step++) {
+    if (ctx.budget.llmExhausted && step > 1) throw new AgentError("LLM budget exhausted before the agent submitted");
+    const force = step >= opts.maxSteps || ctx.budget.shouldWrapUp() || opts.tools.length === 0;
+    const res = await ctx.llm.generate(
+      opts.model,
+      {
+        system: opts.system,
+        messages,
+        tools: force ? [finalSpec] : [...toolSpecs, finalSpec],
+        toolChoice: force ? { name: opts.final.name } : "auto",
+        temperature: opts.temperature ?? 0.2,
+        signal: ctx.signal,
+      },
+      opts.agentId,
+    );
+    if (res.text) ctx.emit({ type: "agent.thought", agentId: opts.agentId, text: res.text.slice(0, 900) });
+    messages.push({ role: "assistant", ...(res.text ? { text: res.text } : {}), toolCalls: res.toolCalls, ...(res.raw ? { raw: res.raw } : {}) });
+
+    if (res.toolCalls.length === 0) {
+      if (++nudges > 2) throw new AgentError(`${opts.agentId} kept answering in prose instead of calling ${opts.final.name}`);
+      messages.push({
+        role: "user",
+        text: force
+          ? `Call ${opts.final.name} now with your structured result.`
+          : `Continue using the tools, or call ${opts.final.name} when you have enough evidence.`,
+      });
+      continue;
+    }
+
+    const results: Array<{ callId: string; name: string; content: Record<string, unknown> }> = [];
+    let output: z.infer<S> | undefined;
+
+    for (const call of res.toolCalls) {
+      if (call.name === opts.final.name) {
+        const parsed = opts.final.schema.safeParse(cleanArgs(call.args, false));
+        if (parsed.success) {
+          output = parsed.data;
+          results.push({ callId: call.id, name: call.name, content: { status: "accepted" } });
+        } else {
+          repairs++;
+          if (repairs > 2) throw new AgentError(`${opts.agentId} produced invalid ${opts.final.name} output: ${formatZodError(parsed.error)}`);
+          results.push({ callId: call.id, name: call.name, content: { error: `Invalid arguments — fix and call ${opts.final.name} again: ${formatZodError(parsed.error)}` } });
+        }
+        continue;
+      }
+
+      const tool = opts.tools.find((t) => t.name === call.name);
+      const started = Date.now();
+      ctx.emit({ type: "tool.call", agentId: opts.agentId, callId: call.id, tool: call.name, args: call.args });
+      let content: Record<string, unknown>;
+      let summary: string;
+      let refs: string[] = [];
+      let services: string[] = [];
+      let ok = true;
+      if (!tool) {
+        ok = false;
+        content = { error: `Unknown tool ${call.name}. Available: ${opts.tools.map((t) => t.name).join(", ")}` };
+        summary = `unknown tool ${call.name}`;
+      } else if (ctx.budget.toolsExhausted) {
+        ok = false;
+        content = { error: `Tool budget exhausted. Call ${opts.final.name} now.` };
+        summary = "tool budget exhausted";
+      } else {
+        ctx.budget.toolCalls++;
+        try {
+          const args = tool.schema.safeParse(cleanArgs(call.args));
+          if (!args.success) throw new ToolInputError(`Invalid arguments: ${formatZodError(args.error)}`);
+          const out = tool.run(args.data, ctx.store);
+          content = out.content;
+          summary = out.summary;
+          refs = out.refs;
+          services = out.services;
+        } catch (e) {
+          ok = false;
+          const msg = e instanceof Error ? e.message : String(e);
+          content = { error: msg };
+          summary = `error: ${msg.slice(0, 140)}`;
+        }
+      }
+      ctx.emit({
+        type: "tool.result",
+        agentId: opts.agentId,
+        callId: call.id,
+        tool: call.name,
+        ok,
+        summary,
+        refs,
+        services,
+        output: content,
+        durationMs: Date.now() - started,
+      });
+      results.push({ callId: call.id, name: call.name, content });
+    }
+
+    if (output !== undefined) return output;
+    messages.push({ role: "tool", results });
+  }
+  throw new AgentError(`${opts.agentId} did not submit ${opts.final.name} within its step limit`);
+}
