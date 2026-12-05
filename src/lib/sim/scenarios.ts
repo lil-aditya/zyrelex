@@ -395,10 +395,148 @@ const paymentAuthFailures: ScenarioDef = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// 4. Memory leak introduced 35+ minutes earlier -> OOMKilled pods -> 503 bursts
+// ---------------------------------------------------------------------------
+const ordersIntermittent503: ScenarioDef = {
+  id: "orders-intermittent-503",
+  title: "Intermittent 503s on order APIs",
+  teaser: "Bursts of 503 'no healthy upstream' for /api/orders and checkout, coming and going every few minutes.",
+  difficulty: "hard",
+  tags: ["memory leak", "delayed effect", "kubernetes"],
+  quietServices: ["orders-svc", "web-gateway"],
+  setup(ctx) {
+    const { world, t0, rng } = ctx;
+    const deployMin = t0 - rng.int(34, 38) + rng.float(0, 0.5);
+    const deploy = ctx.change({
+      minute: deployMin,
+      kind: "deploy",
+      service: "orders-svc",
+      author: ctx.person(),
+      summary: "Memoise order lookups in-process to cut orders-db reads (PERF-88)",
+      details: { from_version: "v5.1.9", to_version: "v5.2.0", commit: rng.hex(7), pr: `#${rng.int(900, 1100)}` },
+      diff: [
+        "--- a/src/orders/order.repository.ts",
+        "+++ b/src/orders/order.repository.ts",
+        "@@ -12,6 +12,9 @@ import { db } from '../db';",
+        "+// PERF-88: memoise order lookups to reduce orders-db load",
+        "+const orderCache = new Map<string, Order>();",
+        "+",
+        " export async function getOrder(id: string): Promise<Order | null> {",
+        "-  return db.selectFrom('orders').where('id', '=', id).executeTakeFirst();",
+        "+  const cached = orderCache.get(id);",
+        "+  if (cached) return cached;",
+        "+  const order = await db.selectFrom('orders').where('id', '=', id).executeTakeFirst();",
+        "+  if (order) orderCache.set(`${id}:${Date.now()}`, order);",
+        "+  return order;",
+        " }",
+      ].join("\n"),
+    });
+
+    // Red herrings: gateway rate-limit change right before + autoscaler reaction after.
+    ctx.change({
+      minute: t0 - 3 - rng.float(0, 1),
+      kind: "config",
+      service: "web-gateway",
+      author: ctx.person(),
+      summary: "Tighten per-client rate limit on /api/orders (abuse mitigation)",
+      details: { key: "rate_limit./api/orders.per_client_rps", old: "200", new: "150" },
+    });
+    world.emit("web-gateway", t0 - 2, null, "WARN", 1.5, (r) => `429 rate limited client=partner-${r.hex(4)} path=/api/orders`);
+    ctx.change({
+      minute: t0 + 2 + rng.float(0, 1),
+      kind: "infra",
+      service: "kafka",
+      author: "cluster-autoscaler",
+      summary: "Node pool np-general scaled 6 -> 7 nodes (pending pods)",
+      details: { trigger: "unschedulable pods", ticket: "auto" },
+    });
+
+    // Per-pod memory model: linear leak, OOMKilled at 2048 MiB, restart at 540 MiB.
+    const LIMIT = 2048;
+    const BASE = 540;
+    const leakStart = deployMin + 3;
+    const firstDeath = [t0, t0 + 3, t0 + 7];
+    const refill = 12; // minutes to OOM again under incident load
+    const deaths: number[][] = firstDeath.map((d) => [d, d + refill, d + 2 * refill].filter((x) => x < world.minutes));
+    const podMem = (i: number, m: number): number => {
+      if (m < leakStart) return BASE;
+      const ds = deaths[i];
+      const prev = ds.filter((d) => d <= m);
+      if (prev.length === 0) return lerp(BASE, LIMIT, (m - leakStart) / (ds[0] - leakStart));
+      const last = prev[prev.length - 1];
+      return lerp(BASE, LIMIT, (m - last) / refill);
+    };
+
+    world.during("orders-svc", leakStart, null, (s, _e, m) => {
+      const mems = [0, 1, 2].map((i) => podMem(i, m + 0.5));
+      s.values.memory_mb = (mems[0] + mems[1] + mems[2]) / 3;
+      const restarts = deaths.flat().filter((d) => d >= m && d < m + 1).length;
+      s.values.pod_restarts = restarts;
+      const pressure = Math.max(...mems.map((x) => Math.max(0, (x - 1500) / (LIMIT - 1500))));
+      set(s, "latency_p99_ms", 6000, pressure);
+      set(s, "latency_p50_ms", 260, pressure * 0.6);
+      s.latencyMul = 1 + 6 * pressure;
+      const burst = deaths.flat().some((d) => m >= Math.floor(d) && m < d + 1.5);
+      set(s, "error_rate", 0.31, burst ? 1 : 0);
+      s.fault = burst ? { rate: 0.3, message: "upstream connect error: connection refused (no healthy upstream)", failFast: true } : null;
+      if (burst) set(s, "cpu_pct", 55, 1);
+    });
+    world.during("web-gateway", t0, null, (s, _e, m) => {
+      const burst = deaths.flat().some((d) => m >= Math.floor(d) && m < d + 1.5);
+      if (burst) set(s, "error_rate", 0.085, 1);
+    });
+
+    world.emit("orders-svc", leakStart + 12, null, "WARN", (_e, m) => {
+      const hi = Math.max(...[0, 1, 2].map((i) => podMem(i, m)));
+      return hi > 1450 ? 3 : 0;
+    }, (r, m) => {
+      const heap = Math.round(Math.max(...[0, 1, 2].map((i) => podMem(i, m))) * 0.9);
+      return `long GC pause: ${r.int(400, 2600)}ms (heap_used=${heap}MiB heap_limit=1843MiB)`;
+    });
+    deaths.forEach((ds, i) => {
+      ds.forEach((d, k) => {
+        const pod = ctx.pod("orders-svc", d, i);
+        ctx.log(d - 0.05, "orders-svc", "FATAL", "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory", pod);
+        ctx.log(d, "orders-svc", "ERROR", `Container orders-svc in pod ${pod} OOMKilled (exit code 137), memory limit 2048Mi; restarting (restart count ${k + 1})`, pod);
+        ctx.log(d + 0.8, "orders-svc", "INFO", "orders-svc v5.2.0 started, listening on :8080", pod);
+      });
+    });
+    const isBurst = (m: number) => deaths.flat().some((d) => m >= Math.floor(d) && m < d + 1.5);
+    world.emit("web-gateway", t0, null, "ERROR", (_e, m) => (isBurst(m) ? 7 : 0), (r) =>
+      `${r.pick(["GET /api/orders", "POST /api/checkout"])} 503 upstream=orders-svc no healthy upstream`);
+
+    return {
+      alert: {
+        minute: t0 + 5,
+        title: "Intermittent 503s from orders-svc",
+        severity: "SEV2",
+        service: "web-gateway",
+        metric: "error_rate",
+        description: "web-gateway 503 responses with upstream=orders-svc are spiking in bursts (peaks ~9% of all requests). Order history and checkout affected.",
+      },
+      truth: {
+        rootCauseServices: ["orders-svc"],
+        acceptableCategories: ["code_regression", "resource_exhaustion"],
+        causalChangeId: deploy.id,
+        summary:
+          "orders-svc v5.2.0 (deployed ~35 min before the alert) memoises orders under a key containing Date.now(), so the cache never hits and grows without bound. Pods leaked memory linearly until OOMKilled at 2 GiB, then kept crashing every ~12 min; each restart produced a burst of 503s.",
+        keyEvidence: [
+          { type: "change", id: deploy.id, label: "orders-svc v5.2.0 deploy" },
+          { type: "metric", service: "orders-svc", metric: "memory_mb", label: "linear memory growth" },
+          { type: "metric", service: "orders-svc", metric: "pod_restarts", label: "pod restarts" },
+          { type: "log", service: "orders-svc", pattern: "OOMKilled", label: "OOMKilled events" },
+        ],
+      },
+    };
+  },
+};
+
 export const SCENARIOS: ScenarioDef[] = [
   checkoutTimeouts,
   slowProductPages,
   paymentAuthFailures,
+  ordersIntermittent503,
 ];
 
 export function getScenario(id: string): ScenarioDef | undefined {
