@@ -301,9 +301,104 @@ const slowProductPages: ScenarioDef = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// 3. Secret rotation revokes provider API key; payments-svc caches the old one
+// ---------------------------------------------------------------------------
+const paymentAuthFailures: ScenarioDef = {
+  id: "payment-auth-failures",
+  title: "Checkouts failing, payments fast but wrong",
+  teaser: "orders-svc error ratio jumped above 50%. Nearly every checkout fails, yet latency looks normal.",
+  difficulty: "medium",
+  tags: ["secrets", "external API", "config drift"],
+  quietServices: ["payments-svc", "orders-svc", "payments-db"],
+  setup(ctx) {
+    const { world, t0, rng } = ctx;
+    const oldKey = rng.hex(4);
+    const rotation = ctx.change({
+      minute: t0 + rng.float(0, 0.4),
+      kind: "secret_rotation",
+      service: "payments-svc",
+      author: "vault-rotator",
+      summary: "Scheduled 90-day rotation of payments/provider-api-key",
+      details: {
+        secret: "kv/payments/provider-api-key",
+        old_version: "14",
+        new_version: "15",
+        policy: "auto-rotate every 90d",
+        previous_version_revoked: "immediately (grace period 0s)",
+        consumers_notified: "none (consumers expected to re-read secret)",
+      },
+      silent: true,
+    });
+
+    // Red herrings.
+    ctx.change({
+      minute: t0 - 14 - rng.float(0, 2),
+      kind: "deploy",
+      service: "orders-svc",
+      author: ctx.person(),
+      summary: "Add optional order notes field",
+      details: { from_version: "v5.1.2", to_version: "v5.1.3", commit: rng.hex(7) },
+      diff: "--- /dev/null\n+++ b/migrations/20261126_add_order_notes.sql\n+ALTER TABLE orders ADD COLUMN notes text NULL;\n--- a/src/orders/dto.ts\n+++ b/src/orders/dto.ts\n+  notes?: string;",
+    });
+    ctx.log(t0 - 13.5, "orders-svc", "INFO", "migration 20261126_add_order_notes applied in 41ms");
+    const vac = t0 - 24 - rng.int(0, 3);
+    world.during("payments-db", vac, vac + 3, (s) => set(s, "query_latency_ms", 9, 1));
+    ctx.log(vac + 0.4, "payments-db", "WARN", 'automatic vacuum of table "payments.public.payment_intents": index scans: 1, pages: 0 removed, 41822 remain');
+
+    world.during("payments-svc", t0, null, (s, e) => {
+      const t = ramp(e, 1);
+      set(s, "provider_error_rate", 0.97, t);
+      set(s, "provider_latency_ms", 120, t);
+      set(s, "error_rate", 0.9, t);
+      set(s, "latency_p50_ms", 95, t);
+      set(s, "latency_p99_ms", 260, t);
+      set(s, "rps", s.values.rps * 1.6, t);
+    });
+    world.during("payment-provider", t0, null, (s) => {
+      s.fault = { rate: 0.97, message: 'HTTP 401 Unauthorized {"error":"invalid_api_key"}' };
+    });
+    world.during("orders-svc", t0, null, (s, e) => set(s, "error_rate", 0.55, ramp(e, 1.5)));
+    world.during("web-gateway", t0, null, (s, e) => set(s, "error_rate", 0.08, ramp(e, 1.5)));
+    world.during("kafka", t0, null, (s, e) => set(s, "publish_rate", 8, ramp(e, 2)));
+    world.during("notification-svc", t0 + 1, null, (s, e) => set(s, "rps", 3, ramp(e, 3)));
+
+    world.emit("payments-svc", t0, null, "ERROR", 12, (r) =>
+      `PaymentProviderError: 401 Unauthorized - {"error":"invalid_api_key","message":"API key pk_live_****${oldKey} has been revoked"} charge=ch_${r.hex(10)}`);
+    world.emit("payments-svc", t0, null, "WARN", 4, () => `provider call failed with non-retryable status 401, not retrying`);
+    world.emit("orders-svc", t0, null, "ERROR", 9, (r) => `checkout failed for order ${ord(r)}: payments-svc returned PROVIDER_AUTH_FAILED`);
+    world.emit("web-gateway", t0, null, "ERROR", 5, (r) => `POST /api/checkout 500 upstream=orders-svc ${r.int(120, 420)}ms`);
+
+    return {
+      alert: {
+        minute: t0 + 3,
+        title: "orders-svc error ratio above 50%",
+        severity: "SEV1",
+        service: "orders-svc",
+        metric: "error_rate",
+        description: "orders-svc 5xx ratio is 54% (threshold 5%). Checkout success rate near zero. Revenue impact.",
+      },
+      truth: {
+        rootCauseServices: ["payments-svc"],
+        acceptableCategories: ["secret_or_credential", "config_change"],
+        causalChangeId: rotation.id,
+        summary:
+          "An automated 90-day rotation of kv/payments/provider-api-key revoked the old key immediately. payments-svc reads the key only at start-up, so it kept sending the revoked key and the provider rejected ~97% of charges with 401 invalid_api_key. The provider itself was healthy (probes 100%).",
+        keyEvidence: [
+          { type: "change", id: rotation.id, label: "provider API key rotation" },
+          { type: "metric", service: "payments-svc", metric: "provider_error_rate", label: "provider call failures" },
+          { type: "metric", service: "payment-provider", metric: "probe_success_rate", label: "provider probes healthy", steady: true },
+          { type: "log", service: "payments-svc", pattern: "401 Unauthorized", label: "401 invalid_api_key" },
+        ],
+      },
+    };
+  },
+};
+
 export const SCENARIOS: ScenarioDef[] = [
   checkoutTimeouts,
   slowProductPages,
+  paymentAuthFailures,
 ];
 
 export function getScenario(id: string): ScenarioDef | undefined {
