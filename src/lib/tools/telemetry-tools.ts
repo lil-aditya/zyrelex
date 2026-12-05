@@ -446,4 +446,51 @@ export const getChange = defineTool({
   },
 });
 
+// ---------------------------------------------------------------------------
+// Topology / health snapshot (also embedded in every agent's context)
+// ---------------------------------------------------------------------------
+
+export type HealthStatus = "healthy" | "degraded" | "critical" | "unknown";
+
+export interface ServiceHealth {
+  id: string;
+  kind: string;
+  team: string;
+  description: string;
+  dependsOn: string[];
+  metrics: string[];
+  status: HealthStatus;
+  notes: string[];
+}
+
+/** Dashboard-style snapshot at time `at`: which services look unhealthy. */
+export function healthSnapshot(store: TelemetryStore, at: number): ServiceHealth[] {
+  const idx = Math.min(store.minuteIndex(at), Math.floor((store.end - store.start) / store.stepMs) - 1);
+  return [...store.services.values()].map((svc) => {
+    const notes: string[] = [];
+    let worst = 0;
+    for (const metric of svc.metrics) {
+      const s = store.series(svc.id, metric);
+      if (!s || idx < 0) continue;
+      const meta = METRIC_META[metric];
+      const shift = detectShift(s.points.slice(0, idx + 1), { baselineEnd: baselineLength(s.points.length), ratio: meta?.ratio });
+      if (!shift) continue;
+      const sev = Math.min(2, shift.score >= 25 ? 2 : 1);
+      worst = Math.max(worst, sev);
+      notes.push(`${metric} ${formatRelChange(shift.relChange)} since ${store.fmt(store.start + shift.onsetIndex * store.stepMs)}`);
+    }
+    const hasData = svc.metrics.some((m) => store.series(svc.id, m));
+    return {
+      id: svc.id,
+      kind: svc.kind,
+      team: svc.team,
+      description: svc.description,
+      dependsOn: svc.dependsOn,
+      metrics: svc.metrics,
+      status: !hasData ? "unknown" : worst === 2 ? "critical" : worst === 1 ? "degraded" : "healthy",
+      notes: notes.slice(0, 4),
+    };
+  });
+}
+
 export const ALL_TOOLS = [searchLogs, queryMetric, scanAnomalies, searchTraces, getTrace, listChanges, getChange];
