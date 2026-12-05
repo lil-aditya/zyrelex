@@ -532,11 +532,108 @@ const ordersIntermittent503: ScenarioDef = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// 5. Third-party payment provider outage; a harmless deploy 4 minutes earlier
+// ---------------------------------------------------------------------------
+const checkoutProviderErrors: ScenarioDef = {
+  id: "checkout-provider-errors",
+  title: "Checkout errors right after a payments deploy",
+  teaser: "Checkout 5xx ratio is 41% and p99 is 11 s. payments-svc shipped a release minutes ago.",
+  difficulty: "medium",
+  tags: ["external dependency", "red herring deploy"],
+  quietServices: ["payments-svc", "payments-db"],
+  setup(ctx) {
+    const { world, t0, rng } = ctx;
+
+    ctx.change({
+      minute: t0 - 4 - rng.float(0, 1),
+      kind: "deploy",
+      service: "payments-svc",
+      author: ctx.person(),
+      summary: "Switch to structured JSON logging (OBS-77)",
+      details: { from_version: "v2.13.2", to_version: "v2.13.3", commit: rng.hex(7) },
+      diff: "--- a/src/logger.ts\n+++ b/src/logger.ts\n-export const logger = pino({ transport: { target: 'pino-pretty' } });\n+export const logger = pino({ level: 'info', formatters: { level: (label) => ({ level: label }) } });",
+    });
+    ctx.log(t0 - 3, "payments-svc", "INFO", "logger initialised format=json level=info");
+    ctx.change({
+      minute: t0 - 40 - rng.float(0, 5),
+      kind: "config",
+      service: "payments-db",
+      author: ctx.person(),
+      summary: "Lower statement_timeout for payments role",
+      details: { key: "statement_timeout", old: "30s", new: "15s" },
+    });
+
+    const R = 2;
+    world.during("payment-provider", t0, null, (s, e) => {
+      const t = ramp(e, R);
+      set(s, "probe_latency_ms", 7800, t);
+      set(s, "probe_success_rate", 0.38, t);
+      s.fault = { rate: 0.55 * t, message: "HTTP 503 Service Unavailable: upstream connect error" };
+    });
+    world.during("payments-svc", t0, null, (s, e) => {
+      const t = ramp(e, R);
+      set(s, "provider_latency_ms", 8200, t);
+      set(s, "provider_error_rate", 0.58, t);
+      set(s, "latency_p50_ms", 6100, t);
+      set(s, "latency_p99_ms", 10400, t);
+      set(s, "error_rate", 0.55, t);
+      set(s, "db_pool_in_use", 24, t);
+      set(s, "db_pool_wait_ms", 2.5, t);
+    });
+    world.during("orders-svc", t0, null, (s, e) => {
+      const t = ramp(e - 0.5, R);
+      set(s, "error_rate", 0.5, t);
+      set(s, "latency_p99_ms", 10900, t);
+      set(s, "latency_p50_ms", 6300, t);
+    });
+    world.during("web-gateway", t0, null, (s, e) => {
+      const t = ramp(e - 0.5, R);
+      set(s, "error_rate", 0.07, t);
+      set(s, "latency_p99_ms", 11000, t);
+    });
+    world.during("kafka", t0, null, (s, e) => set(s, "publish_rate", 26, ramp(e, R)));
+
+    world.emit("payments-svc", t0, null, "ERROR", (e) => 10 * ramp(e, R), (r) =>
+      r.chance(0.55)
+        ? `PaymentProviderError: 503 Service Unavailable from api.payment-provider.example (request_id=req_${r.hex(12)})`
+        : `PaymentProviderError: request timed out after 10000ms (POST /v1/charges)`);
+    world.emit("payments-svc", t0, null, "WARN", (e) => 4 * ramp(e, R), () => `retrying provider call (attempt 2/2) after 503`);
+    world.emit("orders-svc", t0, null, "ERROR", (e) => 8 * ramp(e - 0.5, R), (r) =>
+      `payments-svc POST /v1/charge failed: 502 Bad Gateway (PAYMENT_PROVIDER_UNAVAILABLE) order=${ord(r)}`);
+    world.emit("web-gateway", t0, null, "ERROR", (e) => 5 * ramp(e - 0.5, R), (r) => `POST /api/checkout 502 upstream=orders-svc ${r.int(9000, 11000)}ms`);
+
+    return {
+      alert: {
+        minute: t0 + 4,
+        title: "Checkout error rate above 5%",
+        severity: "SEV2",
+        service: "web-gateway",
+        metric: "error_rate",
+        description: "POST /api/checkout 5xx ratio is 41% and p99 latency 11 s. payments team paged.",
+      },
+      truth: {
+        rootCauseServices: ["payment-provider"],
+        acceptableCategories: ["dependency_failure"],
+        causalChangeId: null,
+        summary:
+          "The external payment provider degraded (synthetic probes: 38% success, 7.8 s latency) and returned 503s/timeouts. payments-svc propagated the failures to checkout. The payments-svc deploy 4 minutes earlier only changed log formatting and is unrelated.",
+        keyEvidence: [
+          { type: "metric", service: "payment-provider", metric: "probe_success_rate", label: "provider probes failing" },
+          { type: "metric", service: "payments-svc", metric: "provider_error_rate", label: "provider call failures" },
+          { type: "log", service: "payments-svc", pattern: "503 Service Unavailable", label: "provider 503s" },
+        ],
+      },
+    };
+  },
+};
+
 export const SCENARIOS: ScenarioDef[] = [
   checkoutTimeouts,
   slowProductPages,
   paymentAuthFailures,
   ordersIntermittent503,
+  checkoutProviderErrors,
 ];
 
 export function getScenario(id: string): ScenarioDef | undefined {
