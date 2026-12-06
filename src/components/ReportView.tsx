@@ -1,15 +1,16 @@
 "use client";
 
-import { ArrowRight, Check, Copy, Download, FileText, ShieldCheck, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { Check, Copy, Download } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import type { RunState } from "@/lib/client/run-state";
-import { Badge, Card, ConfidenceBar, RefChip } from "./ui";
+import { Meter, RefChip, RuleHeading, Tag, btn, label } from "./ui";
 
 export function ReportView({ state, onRef }: { state: RunState; onRef: (r: string) => void }) {
   const [copied, setCopied] = useState(false);
   if (!state.report) return null;
   const { report, verification: v, markdown, degraded } = state.report;
   const invalid = new Set(v.invalidRefs);
+  const rc = report.root_cause;
 
   const download = (name: string, content: string, type: string) => {
     const url = URL.createObjectURL(new Blob([content], { type }));
@@ -21,12 +22,11 @@ export function ReportView({ state, onRef }: { state: RunState; onRef: (r: strin
   };
 
   return (
-    <Card
-      title="Incident report"
-      icon={FileText}
-      className="fade-in"
-      right={
-        <div className="flex gap-2">
+    <section className="fade-in mt-10 rounded-md border border-line bg-surface-1" aria-label="Incident report">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-5 py-2.5 lg:px-10">
+        <span className={label}>Postmortem draft</span>
+        {state.runId && <span className="font-mono text-[11px] text-ink-3">{state.runId}</span>}
+        <div className="ml-auto flex gap-2">
           <button
             type="button"
             onClick={async () => {
@@ -34,169 +34,189 @@ export function ReportView({ state, onRef }: { state: RunState; onRef: (r: strin
               setCopied(true);
               setTimeout(() => setCopied(false), 1500);
             }}
-            className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs text-ink-2 hover:bg-surface-3 hover:text-ink"
+            className={btn("secondary", "sm")}
           >
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {copied ? "Copied" : "Copy markdown"}
+            {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />} {copied ? "Copied" : "Copy markdown"}
           </button>
-          <button
-            type="button"
-            onClick={() => download(`postmortem-${state.runId ?? "run"}.md`, markdown, "text/markdown")}
-            className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs text-ink-2 hover:bg-surface-3 hover:text-ink"
-          >
-            <Download className="h-3.5 w-3.5" /> .md
+          <button type="button" onClick={() => download(`postmortem-${state.runId ?? "run"}.md`, markdown, "text/markdown")} className={btn("secondary", "sm")}>
+            <Download className="h-3.5 w-3.5" aria-hidden /> .md
           </button>
         </div>
-      }
-    >
-      <div className="space-y-6 p-5">
+      </header>
+
+      <div className="px-5 py-8 lg:px-10 lg:py-10">
         {degraded && (
-          <div className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
-            <TriangleAlert className="h-4 w-4" /> The scribe agent was unavailable; this report was assembled deterministically from the hypothesis board.
-          </div>
+          <p className="mb-6 rounded-[5px] border border-warn/30 bg-warn/[0.06] px-3.5 py-2.5 text-[12.5px] text-warn">
+            The scribe agent was unavailable, so this report was assembled deterministically from the hypothesis board.
+          </p>
         )}
-        <div>
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <Badge tone="crit">{report.severity}</Badge>
-            <Badge tone="crit">root cause: {report.root_cause.service}</Badge>
-            <Badge>{report.root_cause.category.replace(/_/g, " ")}</Badge>
-            {report.root_cause.causal_change && <RefChip refId={report.root_cause.causal_change} onOpen={onRef} valid={!invalid.has(report.root_cause.causal_change)} />}
+
+        <div className="grid gap-10 lg:grid-cols-12">
+          <div className="lg:col-span-8">
+            <h2 className="font-serif text-[28px] font-[420] leading-[1.15] tracking-[-0.012em] text-ink sm:text-[32px]">{report.title}</h2>
+            <p className="mt-4 max-w-[72ch] text-[15px] leading-[1.7] text-ink-2">{report.summary}</p>
           </div>
-          <h3 className="text-xl font-semibold leading-snug text-ink">{report.title}</h3>
-          <p className="mt-2 max-w-4xl text-[14px] leading-relaxed text-ink-2">{report.summary}</p>
-          <div className="mt-3 max-w-sm">
-            <div className="mb-1 text-[11px] uppercase tracking-wide text-ink-3">Confidence</div>
-            <ConfidenceBar value={report.confidence} />
-          </div>
+          <dl className="self-start border-t border-line text-[13px] lg:col-span-4">
+            <Fact name="Root cause">
+              <span className="font-mono text-[12.5px] font-medium text-crit">{rc.service}</span>
+            </Fact>
+            <Fact name="Category">{rc.category.replace(/_/g, " ")}</Fact>
+            <Fact name="Trigger">{rc.causal_change ? <RefChip refId={rc.causal_change} onOpen={onRef} valid={!invalid.has(rc.causal_change)} /> : <span className="text-ink-2">none claimed</span>}</Fact>
+            <Fact name="Severity">
+              <span className="font-mono text-[12.5px]">{report.severity}</span>
+            </Fact>
+            <Fact name="Confidence">
+              <div className="w-[170px]">
+                <Meter value={report.confidence} />
+              </div>
+            </Fact>
+          </dl>
         </div>
 
-        {/* Deterministic verification */}
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Check3 ok={v.invalidRefs.length === 0} title="Citations resolve" value={`${v.validRefs}/${v.citedRefs}`} detail={v.invalidRefs.length ? `Unresolvable: ${v.invalidRefs.join(", ")}` : "Every cited ref exists in the telemetry store"} />
-          <Check3 ok={v.groundedness >= 0.8} title="Groundedness" value={`${Math.round(v.groundedness * 100)}%`} detail="Timeline & evidence claims backed by ≥1 valid ref" />
-          <Check3 ok={v.causality.status !== "violation"} title="Causality check" value={v.causality.status} detail={v.causality.detail} />
+        <RuleHeading className="mt-12">Checked by code, not by a model</RuleHeading>
+        <div className="mt-4 grid gap-px overflow-hidden rounded-[5px] border border-line bg-line sm:grid-cols-3">
+          <Verdict
+            state={v.invalidRefs.length === 0 ? "pass" : "fail"}
+            title="Citations resolve"
+            value={`${v.validRefs}/${v.citedRefs}`}
+            detail={v.invalidRefs.length ? `Not found in the telemetry: ${v.invalidRefs.join(", ")}` : "Every cited reference exists in the telemetry."}
+          />
+          <Verdict state={v.groundedness >= 0.8 ? "pass" : "fail"} title="Groundedness" value={`${Math.round(v.groundedness * 100)}%`} detail="Timeline and evidence claims backed by at least one valid reference." />
+          <Verdict
+            state={v.causality.status === "violation" ? "fail" : v.causality.status === "ok" ? "pass" : "na"}
+            title="Cause precedes effect"
+            value={v.causality.status === "ok" ? "OK" : v.causality.status === "violation" ? "Violation" : "N/A"}
+            detail={v.causality.detail}
+          />
         </div>
 
-        <section>
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">Causal chain</h4>
-          <ol className="flex flex-wrap items-stretch gap-2">
-            {report.root_cause.mechanism.map((m, i) => (
-              <li key={i} className="flex items-center gap-2">
-                <span className="max-w-xs rounded-lg border border-line bg-surface-2 px-3 py-2 text-[12.5px] leading-snug text-ink">
-                  <span className="mr-1.5 font-mono text-ink-3">{i + 1}</span>
-                  {m}
-                </span>
-                {i < report.root_cause.mechanism.length - 1 && <ArrowRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />}
-              </li>
-            ))}
-          </ol>
-          <p className="mt-3 max-w-4xl text-[13px] leading-relaxed text-ink-2">{report.root_cause.description}</p>
-        </section>
+        <RuleHeading className="mt-12">Causal chain</RuleHeading>
+        <ol className="mt-4 grid gap-px overflow-hidden rounded-[5px] border border-line bg-line" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+          {rc.mechanism.map((m, i) => (
+            <li key={i} className="bg-surface-1 p-4">
+              <span className="font-mono text-[11px] tabular-nums text-ink-3">
+                {String(i + 1).padStart(2, "0")}
+                {i < rc.mechanism.length - 1 ? "  →" : ""}
+              </span>
+              <p className="mt-2 text-[13px] leading-snug text-ink">{m}</p>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-4 max-w-[90ch] text-[13.5px] leading-relaxed text-ink-2">{rc.description}</p>
 
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="mt-12 grid gap-12 lg:grid-cols-2">
           <section>
-            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">Timeline (UTC)</h4>
-            <ol className="relative space-y-3 border-l border-line pl-4">
+            <RuleHeading>Timeline · UTC</RuleHeading>
+            <ol className="mt-2 divide-y divide-line">
               {report.timeline.map((t, i) => (
-                <li key={i} className="relative">
-                  <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-accent" />
-                  <div className="font-mono text-[11px] text-ink-3">{t.time}</div>
-                  <div className="text-[13px] leading-snug text-ink">{t.event}</div>
-                  {t.evidence.length > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {t.evidence.map((r) => (
-                        <RefChip key={r} refId={r} onOpen={onRef} valid={!invalid.has(r)} />
-                      ))}
-                    </div>
-                  )}
+                <li key={i} className="grid grid-cols-[64px_minmax(0,1fr)] gap-3 py-3">
+                  <span className="pt-[1px] font-mono text-[12px] tabular-nums text-ink-3">{t.time}</span>
+                  <div>
+                    <div className="text-[13.5px] leading-snug text-ink">{t.event}</div>
+                    {t.evidence.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {t.evidence.map((r) => (
+                          <RefChip key={r} refId={r} onOpen={onRef} valid={!invalid.has(r)} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </li>
               ))}
             </ol>
           </section>
-          <section className="space-y-5">
-            <div>
-              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">Impact</h4>
-              <p className="text-[13px] leading-snug text-ink">{report.impact.user_impact}</p>
-              <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-                <Badge>started {report.impact.started_at}</Badge>
-                <Badge>detected {report.impact.detected_at}</Badge>
-                {report.impact.affected_services.map((s) => (
-                  <Badge key={s}>{s}</Badge>
+
+          <div className="space-y-10">
+            <section>
+              <RuleHeading>Impact</RuleHeading>
+              <p className="mt-3 text-[13.5px] leading-relaxed text-ink">{report.impact.user_impact}</p>
+              <dl className="mt-3 grid grid-cols-[88px_minmax(0,1fr)] gap-y-1.5 font-mono text-[12px]">
+                <dt className="text-ink-3">started</dt>
+                <dd className="text-ink-2">{report.impact.started_at}</dd>
+                <dt className="text-ink-3">detected</dt>
+                <dd className="text-ink-2">{report.impact.detected_at}</dd>
+                <dt className="text-ink-3">affected</dt>
+                <dd className="text-ink-2">{report.impact.affected_services.join(", ")}</dd>
+              </dl>
+            </section>
+            <section>
+              <RuleHeading>Remediation</RuleHeading>
+              <h4 className="mt-3 text-[12.5px] font-semibold text-ink">Now</h4>
+              <ul className="mt-1.5 space-y-1.5">
+                {report.remediation.immediate.map((r, i) => (
+                  <Item key={i}>{r}</Item>
                 ))}
-              </div>
-            </div>
-            <div>
-              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">Remediation</h4>
-              <div className="space-y-2 text-[13px]">
-                <div>
-                  <div className="mb-1 text-[11px] text-ink-3">Immediate</div>
-                  <ul className="space-y-1">
-                    {report.remediation.immediate.map((r, i) => (
-                      <li key={i} className="flex gap-2 text-ink">
-                        <span className="text-crit">▸</span>
-                        {r}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div>
-                  <div className="mb-1 text-[11px] text-ink-3">Follow-up</div>
-                  <ul className="space-y-1">
-                    {report.remediation.follow_up.map((r, i) => (
-                      <li key={i} className="flex gap-2 text-ink-2">
-                        <span className="text-ink-3">▸</span>
-                        {r}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </div>
+              </ul>
+              <h4 className="mt-4 text-[12.5px] font-semibold text-ink">Follow-up</h4>
+              <ul className="mt-1.5 space-y-1.5">
+                {report.remediation.follow_up.map((r, i) => (
+                  <Item key={i} muted>
+                    {r}
+                  </Item>
+                ))}
+              </ul>
+            </section>
             {report.ruled_out.length > 0 && (
-              <div>
-                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">Ruled out</h4>
-                <ul className="space-y-1.5 text-[12.5px]">
+              <section>
+                <RuleHeading>Ruled out</RuleHeading>
+                <ul className="mt-3 space-y-2.5 text-[13px] leading-snug">
                   {report.ruled_out.map((r, i) => (
-                    <li key={i} className="text-ink-2">
-                      <span className="text-ink line-through decoration-ink-3/60">{r.hypothesis}</span> — {r.reason}
+                    <li key={i}>
+                      <span className="text-ink line-through decoration-ink-3/60">{r.hypothesis}</span>
+                      <span className="text-ink-2">. {r.reason}</span>
                     </li>
                   ))}
                 </ul>
-              </div>
+              </section>
             )}
-          </section>
+          </div>
         </div>
 
-        <section>
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">Evidence</h4>
-          <div className="overflow-hidden rounded-lg border border-line">
-            <table className="w-full text-[12.5px]">
-              <tbody>
-                {report.evidence.map((e, i) => (
-                  <tr key={i} className="border-b border-line/60 last:border-0">
-                    <td className="w-48 px-3 py-2 align-top">
-                      <RefChip refId={e.ref} onOpen={onRef} valid={!invalid.has(e.ref)} />
-                    </td>
-                    <td className="px-3 py-2 text-ink-2">{e.why_it_matters}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+        <RuleHeading className="mt-12">Evidence</RuleHeading>
+        <table className="mt-2 w-full text-[13px]">
+          <tbody className="divide-y divide-line">
+            {report.evidence.map((e, i) => (
+              <tr key={i}>
+                <td className="w-44 py-2.5 pr-4 align-top">
+                  <RefChip refId={e.ref} onOpen={onRef} valid={!invalid.has(e.ref)} />
+                </td>
+                <td className="py-2.5 leading-snug text-ink-2">{e.why_it_matters}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
-    </Card>
+    </section>
   );
 }
 
-function Check3({ ok, title, value, detail }: { ok: boolean; title: string; value: string; detail: string }) {
+function Fact({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div className={`rounded-lg border p-3 ${ok ? "border-good/40 bg-good/5" : "border-crit/40 bg-crit/5"}`}>
-      <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-ink-3">
-        {ok ? <ShieldCheck className="h-3.5 w-3.5 text-good" aria-label="pass" /> : <TriangleAlert className="h-3.5 w-3.5 text-crit" aria-label="fail" />}
-        {title}
-      </div>
-      <div className="mt-1 font-mono text-lg text-ink">{value}</div>
-      <div className="mt-0.5 text-[11.5px] leading-snug text-ink-2">{detail}</div>
+    <div className="flex min-h-10 items-center justify-between gap-4 border-b border-line py-2">
+      <dt className="text-ink-3">{name}</dt>
+      <dd className="flex min-w-0 justify-end text-right text-ink">{children}</dd>
     </div>
+  );
+}
+
+function Verdict({ state, title, value, detail }: { state: "pass" | "fail" | "na"; title: string; value: string; detail: string }) {
+  return (
+    <div className="bg-surface-1 p-4">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[12.5px] font-medium text-ink">{title}</span>
+        <Tag tone={state === "pass" ? "good" : state === "fail" ? "crit" : "muted"}>{state === "pass" ? "pass" : state === "fail" ? "fail" : "n/a"}</Tag>
+      </div>
+      <div className="mt-2.5 font-mono text-[22px] tabular-nums text-ink">{value}</div>
+      <p className="mt-1 text-[12px] leading-snug text-ink-2">{detail}</p>
+    </div>
+  );
+}
+
+function Item({ children, muted }: { children: ReactNode; muted?: boolean }) {
+  return (
+    <li className="grid grid-cols-[12px_minmax(0,1fr)] gap-2 text-[13px] leading-snug">
+      <span className="mt-[7px] h-[5px] w-[5px] rounded-[1px] bg-ink-3" aria-hidden />
+      <span className={muted ? "text-ink-2" : "text-ink"}>{children}</span>
+    </li>
   );
 }

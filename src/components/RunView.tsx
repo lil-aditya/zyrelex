@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Download, Network, RotateCcw, Siren, Square, TriangleAlert, Zap } from "lucide-react";
+import { ArrowLeft, Download, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { RunState } from "@/lib/client/run-state";
 import type { Phase, RunEvent } from "@/lib/orchestrator/events";
@@ -10,7 +10,7 @@ import { EvidenceDrawer } from "./EvidenceDrawer";
 import { HypothesisBoardView } from "./HypothesisBoard";
 import { ReportView } from "./ReportView";
 import { TopologyMap } from "./TopologyMap";
-import { Badge, Card, StatusPill, cx, fmtDuration, fmtNum, fmtTime } from "./ui";
+import { Panel, Status, btn, cx, fmtDuration, fmtNum, fmtTime, label } from "./ui";
 
 const PHASES: Array<{ id: Phase; label: string }> = [
   { id: "triage", label: "Triage" },
@@ -59,9 +59,11 @@ export function RunView({
 
   const elapsed = state.durationMs ?? (state.startedAt ? (state.status === "running" && !replay ? now : state.lastAt ?? now) - state.startedAt : 0);
   const agents = state.agentOrder.map((id) => state.agents[id]).filter(Boolean);
+  const toolCalls = agents.reduce((n, a) => n + a.steps.filter((s) => s.kind === "tool").length, 0);
   const rootCause = state.report?.report.root_cause.service;
   const phaseIdx = state.phase ? PHASES.findIndex((p) => p.id === state.phase) : -1;
-  const done = state.status !== "running";
+  const done = state.status !== "running" && state.status !== "idle";
+  const sourceLabel = !src ? "Connecting" : src.kind === "scenario" ? `Simulated scenario · seed ${src.seed}` : "Your telemetry";
 
   const downloadEvents = () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify({ events }, null, 2)], { type: "application/json" }));
@@ -73,95 +75,104 @@ export function RunView({
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] space-y-4 px-4 py-4 sm:px-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center gap-3">
-        <button onClick={onReset} className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-ink-2 hover:bg-surface-3 hover:text-ink">
-          <RotateCcw className="h-3.5 w-3.5" /> New investigation
+    <div className="mx-auto w-full max-w-[1440px] px-5 pb-20 pt-5 sm:px-8">
+      <div className="flex flex-wrap items-center gap-2">
+        <button onClick={onReset} className={cx(btn("ghost", "sm"), "-ml-2.5")}>
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> All incidents
         </button>
-        {replay && <Badge tone="accent">replay of a recorded run</Badge>}
-        <StatusPill status={state.status === "idle" ? "running" : state.status} />
-        {state.source && <span className="text-sm text-ink-2">{state.source.title}{state.source.kind === "scenario" ? ` · seed ${state.source.seed}` : ""}</span>}
-        <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11.5px] text-ink-2">
-          <span title="wall-clock time">⏱ {fmtDuration(Math.max(0, elapsed))}</span>
-          <span title="LLM calls">
-            <Bot className="mr-1 inline h-3.5 w-3.5" />
-            {state.stats.llmCalls} calls
-          </span>
-          <span title="tool calls">🔧 {agents.reduce((n, a) => n + a.steps.filter((s) => s.kind === "tool").length, 0)} tools</span>
-          <span title="input / output tokens">
-            {fmtNum(state.stats.inputTokens)} in · {fmtNum(state.stats.outputTokens)} out
-          </span>
-          {state.stats.retries > 0 && <span className="text-warn">↻ {state.stats.retries} retries</span>}
-          {state.stats.failovers > 0 && <span className="text-warn">⇄ {state.stats.failovers} failovers</span>}
+        <div className="ml-auto flex items-center gap-2">
           {state.status === "running" && !replay && onStop && (
-            <button onClick={onStop} className="inline-flex items-center gap-1 rounded-md border border-crit/50 px-2 py-1 text-[11px] text-[#ff9a9a] hover:bg-crit/10">
-              <Square className="h-3 w-3" /> Stop
+            <button onClick={onStop} className={btn("danger", "sm")}>
+              <Square className="h-3 w-3" aria-hidden /> Stop
             </button>
           )}
           {done && events.length > 0 && (
-            <button onClick={downloadEvents} className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11px] hover:bg-surface-3" title="Download the full event log (replayable)">
-              <Download className="h-3 w-3" /> events.json
+            <button onClick={downloadEvents} className={btn("secondary", "sm")} title="Download the full event log (replayable)">
+              <Download className="h-3.5 w-3.5" aria-hidden /> Event log
             </button>
           )}
         </div>
       </div>
 
-      {/* Alert */}
-      {state.alert && (
-        <div className="flex flex-wrap items-start gap-3 rounded-xl border border-crit/40 bg-gradient-to-r from-crit/15 via-crit/5 to-transparent px-4 py-3">
-          <Siren className="mt-0.5 h-5 w-5 shrink-0 text-crit" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="crit">{state.alert.severity}</Badge>
-              <span className="font-semibold text-ink">{state.alert.title}</span>
-              <span className="font-mono text-[11px] text-ink-3">
-                {state.alert.id} · {state.alert.service}
-                {state.alert.metric ? `/${state.alert.metric}` : ""} · fired {fmtTime(state.alert.firedAt)} UTC
-              </span>
-            </div>
-            <p className="mt-0.5 text-[13px] text-ink-2">{state.alert.description}</p>
+      {/* Incident header */}
+      <header className="mt-4 grid gap-6 border-b border-line pb-6 lg:grid-cols-12 lg:items-end">
+        <div className="min-w-0 lg:col-span-7">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Status status={state.status === "idle" ? "running" : state.status} />
+            <span className={label}>{sourceLabel}</span>
           </div>
+          <h1 className="mt-3 font-serif text-[30px] font-[420] leading-[1.1] tracking-[-0.015em] text-ink sm:text-[36px]">{src?.title ?? "Starting the investigation…"}</h1>
+        </div>
+        <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4 lg:col-span-5">
+          <Stat name="Elapsed" value={fmtDuration(Math.max(0, elapsed))} />
+          <Stat name="Model calls" value={state.stats.llmCalls} />
+          <Stat name="Tool calls" value={toolCalls} />
+          <Stat name="Tokens in / out" value={`${fmtNum(state.stats.inputTokens)} / ${fmtNum(state.stats.outputTokens)}`} />
+        </dl>
+      </header>
+
+      {(replay || state.stats.retries > 0 || state.stats.failovers > 0 || state.notices.length > 0) && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px]">
+          {replay && <span className="text-ink-2">Recorded run, played back from its saved event log. No model calls are made.</span>}
+          {state.stats.retries > 0 && <span className="font-mono text-warn">{state.stats.retries} {state.stats.retries === 1 ? "retry" : "retries"}</span>}
+          {state.stats.failovers > 0 && <span className="font-mono text-warn">{state.stats.failovers} {state.stats.failovers === 1 ? "failover" : "failovers"}</span>}
+          {state.notices.slice(-2).map((n, i) => (
+            <span key={i} className="truncate font-mono text-[11px] text-ink-3" title={n.text}>
+              {n.text}
+            </span>
+          ))}
         </div>
       )}
 
-      {/* Phase stepper */}
-      <ol className="grid grid-cols-5 gap-1.5" aria-label="Investigation phases">
+      {/* Alert */}
+      {state.alert && (
+        <div className="fade-in mt-6 rounded-md border border-line bg-surface-1 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-[3px] bg-crit px-1.5 py-[3px] font-mono text-[10.5px] font-medium uppercase leading-none tracking-[0.06em] text-white">
+              <span className={cx("h-1.5 w-1.5 rounded-full bg-white", state.status === "running" && "blink")} aria-hidden />
+              Firing
+            </span>
+            <span className="font-mono text-[11px] font-medium text-crit">{state.alert.severity}</span>
+            <span className="font-mono text-[11px] text-ink-3">
+              {state.alert.id} · {state.alert.service}
+              {state.alert.metric ? `/${state.alert.metric}` : ""} · {fmtTime(state.alert.firedAt)} UTC
+            </span>
+          </div>
+          <div className="mt-2 text-[16px] font-semibold text-ink">{state.alert.title}</div>
+          <p className="mt-1 max-w-[100ch] text-[13.5px] leading-relaxed text-ink-2">{state.alert.description}</p>
+        </div>
+      )}
+
+      {/* Phases */}
+      <ol className="mt-6 grid grid-cols-5 gap-3" aria-label="Investigation phases">
         {PHASES.map((p, i) => {
           const seen = state.phasesSeen.includes(p.id);
           const active = state.phase === p.id && state.status === "running";
-          const complete = seen && (i < phaseIdx || done);
+          const complete = seen && !active && (i < phaseIdx || done);
           return (
-            <li key={p.id} className={cx("rounded-lg border px-3 py-2 text-xs transition-colors", active ? "border-accent bg-accent/10 text-ink" : complete ? "border-line bg-surface-2 text-ink-2" : "border-line/60 text-ink-3")}>
-              <div className="flex items-center gap-1.5 font-medium">
-                <span className={cx("flex h-4 w-4 items-center justify-center rounded-full text-[10px]", active ? "bg-accent text-bg" : complete ? "bg-good/80 text-bg" : "bg-surface-3")}>{complete ? "✓" : i + 1}</span>
-                {p.label}
-                {active && state.round > 1 && <span className="text-[10px] text-ink-3">r{state.round}</span>}
+            <li key={p.id} aria-current={active ? "step" : undefined} className="min-w-0">
+              <div className={cx("h-[3px] overflow-hidden rounded-full", complete ? "bg-ink" : active ? "bg-live/20" : "bg-line")}>
+                {active && <div className="indeterminate h-full w-1/3 rounded-full bg-live" />}
               </div>
-              {active && state.phaseLabel && <div className="mt-0.5 truncate text-[11px] text-ink-2">{state.phaseLabel}</div>}
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className={cx("font-mono text-[10.5px] tabular-nums", active ? "text-live" : "text-ink-3")}>{String(i + 1).padStart(2, "0")}</span>
+                <span className={cx("truncate text-[12.5px] font-medium", complete || active ? "text-ink" : "text-ink-3")}>{p.label}</span>
+                {active && state.round > 1 && <span className="font-mono text-[10.5px] text-live">r{state.round}</span>}
+              </div>
+              {active && state.phaseLabel && <p className="mt-0.5 hidden truncate text-[12px] text-ink-2 sm:block">{state.phaseLabel}</p>}
             </li>
           );
         })}
       </ol>
 
       {state.error && (
-        <div className="flex items-start gap-2 rounded-lg border border-crit/50 bg-crit/10 px-3 py-2 text-sm text-[#ffb0b0]">
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" /> {state.error}
-        </div>
-      )}
-      {state.notices.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {state.notices.slice(-4).map((n, i) => (
-            <Badge key={i} tone="warn">
-              <Zap className="h-3 w-3" /> {n.text}
-            </Badge>
-          ))}
+        <div className="mt-5 rounded-md border border-crit/30 bg-crit/[0.05] px-4 py-3 text-[13px] text-crit" role="alert">
+          {state.error}
         </div>
       )}
 
-      {/* Main grid */}
-      <Card title="Service map" icon={Network} right={<span className="text-[11px] text-ink-3">click a node to inspect its key metric</span>}>
-        <div className="mx-auto max-w-[1180px] p-3">
+      <Panel title="Service map" meta="Health at alert time. Click a service to open its key metric." className="mt-6">
+        <div className="mx-auto max-w-[1180px] px-3 pb-3 pt-4">
           <TopologyMap
             services={state.services}
             touched={state.touched}
@@ -173,20 +184,28 @@ export function RunView({
             }}
           />
         </div>
-      </Card>
+      </Panel>
 
-      <div className="grid gap-4 xl:grid-cols-12">
-        <div className="space-y-4 xl:col-span-4">
-          <Card title="Hypothesis board" icon={Bot}>
+      <div className="mt-6 grid gap-6 xl:grid-cols-12">
+        <div className="xl:col-span-4">
+          <Panel
+            title="Hypotheses"
+            meta={state.boardSource === "synthesis" ? "ranked against the evidence" : state.board ? "initial, untested" : undefined}
+            className="scroll-thin xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
+          >
             <HypothesisBoardView board={state.board} source={state.boardSource} verdicts={state.verdicts} onRef={onRef} />
-          </Card>
+          </Panel>
         </div>
         <div className="xl:col-span-8">
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-[13px] font-semibold text-ink">Agents</h2>
+            <span className="text-[12px] text-ink-3">{agents.length ? `${agents.length} dispatched` : ""}</span>
+          </div>
+          <div className="grid items-start gap-4 md:grid-cols-2">
             {agents.map((a) => (
               <AgentCard key={a.id} agent={a} onRef={onRef} />
             ))}
-            {agents.length === 0 && <p className="text-sm text-ink-3">Waiting for the first agent…</p>}
+            {agents.length === 0 && <p className="rounded-md border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">Waiting for the commander to pick up the page…</p>}
           </div>
         </div>
       </div>
@@ -194,13 +213,25 @@ export function RunView({
       <ReportView state={state} onRef={onRef} />
 
       {state.models && (
-        <p className="text-[11px] text-ink-3">
-          Models — specialists: {state.models.fast.slice(0, 2).join(" → ")}; commander/skeptic/scribe: {state.models.smart.slice(0, 2).join(" → ")}
-          {Object.keys(state.stats.models).length > 0 && ` · used: ${Object.entries(state.stats.models).map(([k, n]) => `${k} ×${n}`).join(", ")}`}
+        <p className="mt-6 font-mono text-[11px] leading-relaxed text-ink-3">
+          specialists: {state.models.fast.slice(0, 2).join(" → ")} · commander, skeptic, scribe: {state.models.smart.slice(0, 2).join(" → ")}
+          {Object.keys(state.stats.models).length > 0 &&
+            ` · calls by model: ${Object.entries(state.stats.models)
+              .map(([k, n]) => `${k} ×${n}`)
+              .join(", ")}`}
         </p>
       )}
 
       <EvidenceDrawer refId={openRef} loading={needsFetch} item={openRef ? evidence[openRef] ?? fetched[openRef] ?? undefined : undefined} alertAt={state.alert?.firedAt} onClose={() => setOpenRef(null)} />
+    </div>
+  );
+}
+
+function Stat({ name, value }: { name: string; value: string | number }) {
+  return (
+    <div className="min-w-0">
+      <dt className={label}>{name}</dt>
+      <dd className="mt-1 truncate font-mono text-[16px] tabular-nums text-ink">{value}</dd>
     </div>
   );
 }

@@ -1,60 +1,72 @@
-import { ArrowRight, ShieldCheck } from "lucide-react";
-import { ROLE_META } from "./ui";
+import type { AgentRole } from "@/lib/orchestrator/events";
+import { ROLE_META, RoleMark, cx, label } from "./ui";
 
-const STAGES = [
-  { role: "commander", title: "Triage", text: "Reads the alert + dashboard snapshot, proposes competing hypotheses, dispatches specialists with concrete objectives." },
-  { role: "metrics", title: "Investigate", text: "Logs, metrics, traces and change specialists run in parallel — each a tool-calling loop with a scoped toolset and step budget." },
-  { role: "commander", title: "Synthesize", text: "Findings (with machine-verified citations) are ranked into a hypothesis board with calibrated confidence." },
-  { role: "skeptic", title: "Challenge", text: "A red-team agent tries to falsify the leading theory: temporal precedence, mechanism, alternatives. Objections trigger a follow-up round." },
-  { role: "scribe", title: "Report", text: "Writes the postmortem; deterministic checks then verify every citation and that the cause precedes the effect." },
-] as const;
+const STAGES: Array<{ title: string; who: AgentRole[] | "code"; text: string }> = [
+  { title: "Triage", who: ["commander"], text: "Reads the alert and a health snapshot, writes competing hypotheses and gives each specialist a concrete objective." },
+  { title: "Investigate", who: ["logs", "metrics", "traces", "changes"], text: "Four specialists run in parallel, each a tool-calling loop with its own scoped tools and step budget." },
+  { title: "Synthesize", who: ["commander"], text: "Findings, with their citations already checked, are ranked into a hypothesis board with confidence." },
+  { title: "Challenge", who: ["skeptic"], text: "Tests the leading theory: did the change come first, does the diff explain the mechanism, is there a better alternative. Objections reopen the investigation, at most twice." },
+  { title: "Report", who: ["scribe"], text: "Writes the postmortem: root cause, causal chain, timeline, what was ruled out and how to fix it." },
+  { title: "Verify", who: "code", text: "Deterministic checks resolve every citation and confirm that the claimed trigger precedes the first sustained anomaly." },
+];
 
 const GUARDRAILS = [
-  ["Structured outputs", "Every agent returns zod-validated JSON via forced function calls, with automatic repair on schema errors."],
-  ["Citation verification", "Every evidence ref (L-, M:, T-, C-) is resolved against the telemetry store; fabricated refs are flagged, never silently trusted."],
-  ["Causality check", "A claimed triggering change must precede the first sustained anomaly — computed with robust statistics, not by the model."],
-  ["Resilient LLM layer", "Per-model rate limiting, retries honouring Retry-After, quota-aware failover across models/providers, circuit breaker."],
-  ["Budgets & degradation", "Caps on LLM calls, tool calls and wall-clock; failed agents are skipped, a failed scribe yields a deterministic report."],
-  ["Eval harness", "Scenarios carry ground truth, so root-cause accuracy and evidence recall can be benchmarked (npm run eval)."],
+  ["Structured outputs", "Every agent finishes by calling a submit function. Arguments are validated with zod and schema errors are sent back for repair."],
+  ["Citations are checked", "Each reference (L-, M:, T-, C-) is resolved against the telemetry. One that doesn't exist is struck through in the report, never trusted."],
+  ["Causality is computed", "The first sustained anomaly comes from median/MAD statistics, not from the model, so a cause that follows its effect is caught."],
+  ["Resilient model layer", "Per-model rate limits, retries that honour Retry-After, quota-aware failover across models and providers, and a circuit breaker."],
+  ["Budgets and fallbacks", "Hard caps on model calls, tool calls and wall-clock time. A failed specialist is skipped; a failed scribe yields a report built from the board."],
+  ["Graded against ground truth", "Every scenario knows its real cause, so accuracy and evidence recall are measured by `npm run eval`, not judged by another model."],
 ] as const;
 
 export function HowItWorks() {
   return (
-    <section className="space-y-5">
-      <div>
-        <h2 className="text-lg font-semibold text-ink">How it works</h2>
-        <p className="text-sm text-ink-2">An explicit state machine orchestrates seven agents over seven read-only investigation tools.</p>
+    <section id="method" className="scroll-mt-20 pt-24">
+      <div className="grid gap-4 lg:grid-cols-12">
+        <h2 className="font-serif text-[32px] font-[420] leading-[1.1] tracking-[-0.015em] text-ink lg:col-span-5">How an investigation runs</h2>
+        <p className="max-w-[58ch] text-[14.5px] leading-relaxed text-ink-2 lg:col-span-7 lg:pt-1.5">
+          An explicit state machine rather than a chat loop: seven agents, seven read-only tools over the telemetry, and fixed budgets. Every step streams to the browser as a typed event, so a run can be
+          watched live, stored and replayed exactly.
+        </p>
       </div>
-      <ol className="grid gap-2 lg:grid-cols-5">
-        {STAGES.map((s, i) => {
-          const m = ROLE_META[s.role];
-          const Icon = m.icon;
-          return (
-            <li key={s.title} className="relative rounded-xl border border-line bg-surface-1 p-3">
-              <div className="mb-1.5 flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-md" style={{ background: `${m.color}22`, color: m.color }}>
-                  <Icon className="h-3.5 w-3.5" aria-hidden />
+
+      <ol className="mt-10 grid gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-2 lg:grid-cols-6">
+        {STAGES.map((s, i) => (
+          <li key={s.title} className={cx("flex flex-col bg-surface-1 p-4", s.who === "code" && "bg-surface-2/70")}>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] tabular-nums text-ink-3">{String(i + 1).padStart(2, "0")}</span>
+              {i < STAGES.length - 1 && (
+                <span className="hidden font-mono text-[11px] text-ink-3 lg:inline" aria-hidden>
+                  →
                 </span>
-                <span className="text-sm font-semibold text-ink">
-                  {i + 1}. {s.title}
-                </span>
-              </div>
-              <p className="text-[12.5px] leading-snug text-ink-2">{s.text}</p>
-              {i < STAGES.length - 1 && <ArrowRight className="absolute -right-2.5 top-1/2 z-10 hidden h-4 w-4 -translate-y-1/2 text-ink-3 lg:block" aria-hidden />}
-            </li>
-          );
-        })}
-      </ol>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {GUARDRAILS.map(([t, d]) => (
-          <div key={t} className="rounded-xl border border-line bg-surface-1 p-3">
-            <div className="mb-1 flex items-center gap-1.5 text-sm font-medium text-ink">
-              <ShieldCheck className="h-4 w-4 text-good" aria-hidden /> {t}
+              )}
             </div>
-            <p className="text-[12.5px] leading-snug text-ink-2">{d}</p>
+            <h3 className="mt-3 text-[14px] font-semibold text-ink">{s.title}</h3>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              {s.who === "code" ? (
+                <span className="font-mono text-[11px] text-ink-2">no model</span>
+              ) : (
+                s.who.map((r) => (
+                  <span key={r} className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-2">
+                    <RoleMark role={r} /> {ROLE_META[r].label.replace(" analyst", "")}
+                  </span>
+                ))
+              )}
+            </div>
+            <p className="mt-3 text-[12.5px] leading-relaxed text-ink-2">{s.text}</p>
+          </li>
+        ))}
+      </ol>
+
+      <h3 className={cx(label, "mt-14")}>Guardrails</h3>
+      <dl className="mt-4 grid gap-x-12 sm:grid-cols-2 lg:grid-cols-3">
+        {GUARDRAILS.map(([t, d]) => (
+          <div key={t} className="border-t border-line py-5">
+            <dt className="text-[14px] font-semibold text-ink">{t}</dt>
+            <dd className="mt-1.5 text-[13px] leading-relaxed text-ink-2">{d.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</dd>
           </div>
         ))}
-      </div>
+      </dl>
     </section>
   );
 }

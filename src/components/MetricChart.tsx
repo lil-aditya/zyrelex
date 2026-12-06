@@ -55,7 +55,7 @@ export function MetricChart({
 
   return (
     <figure className="space-y-2">
-      <figcaption className="text-xs text-ink-2">
+      <figcaption className="font-mono text-[11.5px] text-ink-2">
         {title} <span className="text-ink-3">({unit})</span>
       </figcaption>
       <div className="relative">
@@ -70,21 +70,21 @@ export function MetricChart({
         >
           {ticks.map((t, i) => (
             <g key={i}>
-              <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} stroke="var(--border)" strokeOpacity={0.6} strokeDasharray={i === 0 ? undefined : "2 4"} />
-              <text x={PAD.l - 6} y={y(t) + 3.5} fontSize={10} textAnchor="end" fill="var(--text-muted)">
+              <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} stroke="var(--border)" strokeOpacity={1} strokeDasharray={i === 0 ? undefined : "2 4"} />
+              <text x={PAD.l - 6} y={y(t) + 3.5} fontSize={10} textAnchor="end" fill="var(--text-muted)" className="font-mono">
                 {fmtV(t)}
               </text>
             </g>
           ))}
           {xTicks.map((i) => (
-            <text key={i} x={x(i)} y={H - 8} fontSize={10} textAnchor="middle" fill="var(--text-muted)">
+            <text key={i} x={x(i)} y={H - 8} fontSize={10} textAnchor="middle" fill="var(--text-muted)" className="font-mono">
               {fmtTime(start + i * stepMs)}
             </text>
           ))}
           {onset != null && (
             <g>
               <line x1={x(idxOf(onset))} x2={x(idxOf(onset))} y1={PAD.t} y2={H - PAD.b} stroke="var(--warning)" strokeDasharray="4 3" strokeWidth={1.25} />
-              <text x={x(idxOf(onset)) + 4} y={PAD.t + 9} fontSize={10} fill="var(--text-secondary)">
+              <text x={x(idxOf(onset)) + 4} y={PAD.t + 9} fontSize={10} fill="var(--text-secondary)" className="font-mono">
                 onset {fmtTime(onset)}
               </text>
             </g>
@@ -92,7 +92,7 @@ export function MetricChart({
           {alertAt !== undefined && alertAt >= start && (
             <g>
               <line x1={x(idxOf(alertAt))} x2={x(idxOf(alertAt))} y1={PAD.t} y2={H - PAD.b} stroke="var(--critical)" strokeDasharray="2 3" strokeWidth={1.25} />
-              <text x={x(idxOf(alertAt)) + 4} y={H - PAD.b - 5} fontSize={10} fill="var(--text-secondary)">
+              <text x={x(idxOf(alertAt)) + 4} y={H - PAD.b - 5} fontSize={10} fill="var(--text-secondary)" className="font-mono">
                 alert
               </text>
             </g>
@@ -107,23 +107,23 @@ export function MetricChart({
         </svg>
         {hover !== null && (
           <div
-            className="pointer-events-none absolute top-1 rounded-md border border-line bg-surface-3 px-2 py-1 text-[11px] shadow-lg"
+            className="pointer-events-none absolute top-1 rounded-[4px] border border-line-strong bg-surface-1 px-2 py-1 text-[11px] shadow-[0_6px_16px_-8px_rgba(26,25,22,0.35)]"
             style={{ left: `${Math.min(78, Math.max(2, (x(hover) / W) * 100))}%` }}
           >
-            <div className="text-ink-3">{fmtTime(start + hover * stepMs)} UTC</div>
+            <div className="font-mono text-ink-3">{fmtTime(start + hover * stepMs)} UTC</div>
             <div className="font-mono text-ink">
               {points[hover]} {unit}
             </div>
           </div>
         )}
       </div>
-      <details className="text-[11px] text-ink-3">
+      <details className="font-mono text-[11px] text-ink-3">
         <summary className="cursor-pointer hover:text-ink-2">Show values table</summary>
         <div className="scroll-thin mt-1 max-h-40 overflow-auto rounded border border-line">
           <table className="w-full font-mono">
             <tbody>
               {points.map((v, i) => (
-                <tr key={i} className="odd:bg-surface-2">
+                <tr key={i} className="odd:bg-surface-2/60">
                   <td className="px-2 py-0.5">{fmtTime(start + i * stepMs)}</td>
                   <td className="px-2 py-0.5 text-right text-ink-2">{v}</td>
                 </tr>

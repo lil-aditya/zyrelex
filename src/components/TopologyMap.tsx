@@ -23,7 +23,7 @@ const LAYOUT: Record<string, [number, number]> = {
 };
 const W = 1080;
 const H = 410;
-const NODE_W = 128;
+const NODE_W = 134;
 const NODE_H = 40;
 
 function autoLayout(services: ServiceHealth[]): Record<string, [number, number]> {
@@ -44,10 +44,10 @@ function autoLayout(services: ServiceHealth[]): Record<string, [number, number]>
 }
 
 const STATUS = {
-  healthy: { stroke: "var(--good)", label: "healthy", glyph: "●" },
-  degraded: { stroke: "var(--warning)", label: "degraded", glyph: "▲" },
-  critical: { stroke: "var(--critical)", label: "critical", glyph: "◆" },
-  unknown: { stroke: "var(--text-muted)", label: "no data", glyph: "○" },
+  healthy: { stroke: "var(--good)", label: "healthy" },
+  degraded: { stroke: "#d99a00", label: "degraded" },
+  critical: { stroke: "var(--critical)", label: "critical" },
+  unknown: { stroke: "var(--text-muted)", label: "no data" },
 } as const;
 
 export function TopologyMap({
@@ -72,12 +72,17 @@ export function TopologyMap({
   const visible = services.filter((s) => pos[s.id]);
   const ids = new Set(visible.map((s) => s.id));
 
+  if (!visible.length) return <div className="flex h-40 items-center justify-center text-[13px] text-ink-3">Loading the service map…</div>;
+
   return (
     <div className="relative">
       <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Service dependency map with health status">
         <defs>
-          <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M0,0 L8,4 L0,8 z" fill="var(--border)" />
+          <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M0,0 L8,4 L0,8 z" fill="var(--border-strong)" />
+          </marker>
+          <marker id="arrow-hot" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M0,0 L8,4 L0,8 z" fill="var(--critical)" />
           </marker>
         </defs>
         {visible.flatMap((s) =>
@@ -86,7 +91,7 @@ export function TopologyMap({
             .map((d) => {
               const [x1, y1] = pos[s.id];
               const [x2, y2] = pos[d];
-              const hot = rootCause && (d === rootCause || s.id === rootCause);
+              const hot = Boolean(rootCause && (d === rootCause || s.id === rootCause));
               return (
                 <line
                   key={`${s.id}-${d}`}
@@ -94,10 +99,10 @@ export function TopologyMap({
                   y1={y1 + NODE_H / 2}
                   x2={x2}
                   y2={y2 - NODE_H / 2 - 3}
-                  stroke={hot ? "var(--critical)" : "var(--border)"}
-                  strokeOpacity={hot ? 0.8 : 1}
-                  strokeWidth={hot ? 2 : 1.25}
-                  markerEnd="url(#arrow)"
+                  stroke={hot ? "var(--critical)" : "var(--border-strong)"}
+                  strokeOpacity={hot ? 0.9 : 1}
+                  strokeWidth={hot ? 1.5 : 1}
+                  markerEnd={hot ? "url(#arrow-hot)" : "url(#arrow)"}
                 />
               );
             }),
@@ -107,6 +112,7 @@ export function TopologyMap({
           const st = STATUS[s.status];
           const isRoot = rootCause === s.id;
           const active = touched[s.id] && now - touched[s.id] < 3500;
+          const stroke = isRoot ? "var(--critical)" : active ? "var(--live)" : s.status === "healthy" || s.status === "unknown" ? "var(--border-strong)" : st.stroke;
           return (
             <g
               key={s.id}
@@ -116,20 +122,20 @@ export function TopologyMap({
               role="button"
               aria-label={`${s.id}: ${st.label}${isRoot ? ", identified root cause" : ""}`}
             >
-              <title>{`${s.id} (${s.kind}) — ${st.label}${s.notes.length ? `\n${s.notes.join("\n")}` : ""}`}</title>
-              {active && <rect x={-3} y={-3} width={NODE_W + 6} height={NODE_H + 6} rx={11} fill="none" stroke="var(--accent)" className="pulse-ring" />}
-              {isRoot && <rect x={-5} y={-5} width={NODE_W + 10} height={NODE_H + 10} rx={12} fill="none" stroke="var(--critical)" strokeWidth={2.5} />}
-              <rect width={NODE_W} height={NODE_H} rx={8} fill={isRoot ? "#2a1414" : "var(--surface-2)"} stroke={active ? "var(--accent)" : st.stroke} strokeOpacity={s.status === "healthy" && !active ? 0.45 : 1} strokeWidth={1.5} />
-              <text x={10} y={17} fontSize={12} fontWeight={600} fill="var(--text-primary)" fontFamily="var(--font-geist-mono)">
-                {s.id.length > 17 ? `${s.id.slice(0, 16)}…` : s.id}
+              <title>{[`${s.id} (${s.kind}): ${st.label}`, ...s.notes].join("\n")}</title>
+              {active && <rect x={-3} y={-3} width={NODE_W + 6} height={NODE_H + 6} rx={8} fill="none" stroke="var(--live)" className="pulse-ring" />}
+              <rect width={NODE_W} height={NODE_H} rx={5} fill={isRoot ? "#f8e6e0" : "var(--surface-1)"} stroke={stroke} strokeWidth={isRoot ? 1.75 : s.status === "healthy" && !active ? 1 : 1.5} />
+              <circle cx={11} cy={NODE_H / 2} r={3.5} fill={st.stroke} />
+              <text x={21} y={17} fontSize={11} fontWeight={500} fill="var(--text-primary)" className="font-mono">
+                {s.id.length > 16 ? `${s.id.slice(0, 15)}…` : s.id}
               </text>
-              <text x={10} y={31} fontSize={10} fill="var(--text-secondary)">
-                <tspan fill={st.stroke}>{st.glyph}</tspan> {st.label} · {s.kind}
+              <text x={21} y={31} fontSize={10} fill="var(--text-muted)">
+                {st.label} · {s.kind}
               </text>
               {isRoot && (
-                <g transform={`translate(${NODE_W / 2 - 38}, ${-17})`}>
-                  <rect width={76} height={15} rx={4} fill="var(--critical)" />
-                  <text x={38} y={11} fontSize={9.5} fontWeight={700} textAnchor="middle" fill="#fff">
+                <g transform={`translate(${NODE_W / 2 - 38}, ${-16})`}>
+                  <rect width={76} height={14} rx={2} fill="var(--critical)" />
+                  <text x={38} y={10} fontSize={8.5} fontWeight={600} textAnchor="middle" fill="#fff" letterSpacing="0.08em" className="font-mono">
                     ROOT CAUSE
                   </text>
                 </g>
@@ -138,14 +144,14 @@ export function TopologyMap({
           );
         })}
       </svg>
-      <div className="mt-1 flex flex-wrap gap-3 px-1 text-[11px] text-ink-3">
+      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 px-1 font-mono text-[10.5px] text-ink-3">
         {(["healthy", "degraded", "critical"] as const).map((k) => (
-          <span key={k} className="flex items-center gap-1">
-            <span style={{ color: STATUS[k].stroke }}>{STATUS[k].glyph}</span> {STATUS[k].label} at alert time
+          <span key={k} className="flex items-center gap-1.5">
+            <span className="h-[7px] w-[7px] rounded-full" style={{ background: STATUS[k].stroke }} aria-hidden /> {STATUS[k].label} at alert time
           </span>
         ))}
-        <span className="flex items-center gap-1">
-          <span className="inline-block h-2.5 w-2.5 rounded-sm border border-accent" /> being queried by an agent
+        <span className="flex items-center gap-1.5">
+          <span className="h-[9px] w-[9px] rounded-[2px] border border-live" aria-hidden /> being queried by an agent
         </span>
       </div>
     </div>

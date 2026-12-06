@@ -1,20 +1,21 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans, Newsreader } from "next/font/google";
 import "./globals.css";
 
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+const plexSans = IBM_Plex_Sans({ variable: "--font-plex-sans", subsets: ["latin"], weight: "variable" });
+const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", subsets: ["latin"], weight: ["400", "500", "600"] });
+const newsreader = Newsreader({ variable: "--font-newsreader", subsets: ["latin"], weight: "variable", axes: ["opsz"] });
 
 export const metadata: Metadata = {
-  title: "WarRoom — autonomous multi-agent incident investigation",
+  title: "WarRoom · multi-agent incident investigation",
   description:
-    "A team of AI agents (commander, logs, metrics, traces, changes, skeptic, scribe) investigates production incidents over real telemetry and writes an evidence-cited, machine-verified postmortem.",
+    "Seven AI agents investigate a production incident across logs, metrics, traces and the change log, then write a postmortem whose citations and causality are checked by code.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html lang="en" className={`${plexSans.variable} ${plexMono.variable} ${newsreader.variable} h-full antialiased`}>
+      <body className="flex min-h-full flex-col">{children}</body>
     </html>
   );
 }

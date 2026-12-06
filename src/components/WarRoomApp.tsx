@@ -1,13 +1,13 @@
 "use client";
 
-import { FlaskConical, History, KeyRound, Play, Settings, Upload, X } from "lucide-react";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { ArrowRight, ArrowUpRight, Play, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { initialRunState, reduceRun, replayAll } from "@/lib/client/run-state";
 import { streamRun } from "@/lib/client/sse";
 import type { RunEvent, RunMode } from "@/lib/orchestrator/events";
 import { HowItWorks } from "./HowItWorks";
 import { RunView } from "./RunView";
-import { Badge, Card, ROLE_META, cx, fmtDuration } from "./ui";
+import { Logo, REPO_URL, ROLES, ROLE_META, RoleMark, btn, cx, fmtDuration, label, shortModel } from "./ui";
 
 interface ScenarioSummary {
   id: string;
@@ -36,6 +36,18 @@ interface Recording {
   durationMs?: number;
   model?: string;
 }
+export interface EvalSummary {
+  runs: number;
+  correct: number;
+  scenarios: number;
+  seeds: number;
+  citationPrecision: string;
+  evidenceRecall: string;
+  medianDurationS: number;
+  meanLlmCalls: string;
+  smart: string;
+  fast: string;
+}
 
 type Action = { type: "event"; event: RunEvent } | { type: "reset" } | { type: "load"; events: RunEvent[] };
 
@@ -45,7 +57,7 @@ function reducer(state: { events: RunEvent[]; run: typeof initialRunState }, a: 
   return { events: [...state.events, a.event], run: reduceRun(state.run, a.event) };
 }
 
-export function WarRoomApp({ scenarios }: { scenarios: ScenarioSummary[] }) {
+export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSummary[]; evalSummary: EvalSummary | null }) {
   const [{ events, run }, dispatch] = useReducer(reducer, { events: [], run: initialRunState });
   const [view, setView] = useState<"home" | "run">("home");
   const [replay, setReplay] = useState(false);
@@ -81,6 +93,7 @@ export function WarRoomApp({ scenarios }: { scenarios: ScenarioSummary[] }) {
     dispatch({ type: "reset" });
     setReplay(true);
     setView("run");
+    window.scrollTo({ top: 0, behavior: "instant" });
     let i = 0;
     const step = () => {
       if (i >= evts.length) return;
@@ -91,6 +104,15 @@ export function WarRoomApp({ scenarios }: { scenarios: ScenarioSummary[] }) {
     };
     step();
   }, []);
+
+  const openRecording = useCallback(
+    (file: string) =>
+      fetch(`/recordings/${file}.json`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Recording not found"))))
+        .then((j) => playRecording(j.events))
+        .catch((e) => setError(e.message)),
+    [playRecording],
+  );
 
   // Deep links: ?run=<id> (stored run) or ?recording=<file> (bundled recording).
   useEffect(() => {
@@ -109,13 +131,10 @@ export function WarRoomApp({ scenarios }: { scenarios: ScenarioSummary[] }) {
         })
         .catch((e) => setError(e.message));
     } else if (rec && /^[\w.-]+$/.test(rec)) {
-      fetch(`/recordings/${rec}.json`)
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Recording not found"))))
-        .then((j) => playRecording(j.events))
-        .catch((e) => setError(e.message));
+      void openRecording(rec);
     }
     return stopReplay;
-  }, [playRecording]);
+  }, [openRecording]);
 
   const start = async (body: Record<string, unknown>) => {
     stopReplay();
@@ -123,7 +142,7 @@ export function WarRoomApp({ scenarios }: { scenarios: ScenarioSummary[] }) {
     setReplay(false);
     dispatch({ type: "reset" });
     setView("run");
-    window.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0, behavior: "instant" });
     const ac = new AbortController();
     abortRef.current = ac;
     try {
@@ -147,153 +166,146 @@ export function WarRoomApp({ scenarios }: { scenarios: ScenarioSummary[] }) {
     if (window.location.search) window.history.replaceState(null, "", "/");
   };
 
-  const noLLM = health && !health.llm.gemini && !health.llm.fallback && !apiKey;
+  const noLLM = Boolean(health && !health.llm.gemini && !health.llm.fallback && !apiKey);
+  const wide = view === "run";
 
   return (
     <div className="flex min-h-screen flex-col">
-      <nav className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur">
-        <div className="mx-auto flex max-w-[1500px] items-center gap-3 px-4 py-2.5 sm:px-6">
-          <button onClick={reset} className="flex items-center gap-2" aria-label="WarRoom home">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-crit/15 text-crit">
-              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
-                <circle cx="12" cy="12" r="8" />
-                <circle cx="12" cy="12" r="3" />
-                <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-              </svg>
-            </span>
-            <span className="font-semibold tracking-tight text-ink">WarRoom</span>
+      <header className="sticky top-0 z-40 border-b border-line bg-bg/90 backdrop-blur-sm">
+        <div className={cx("mx-auto flex h-14 items-center gap-8 px-5 sm:px-8", wide ? "max-w-[1440px]" : "max-w-[1240px]")}>
+          <button onClick={reset} className="flex items-center gap-2.5" aria-label="WarRoom home">
+            <Logo />
+            <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink">WarRoom</span>
           </button>
-          <span className="hidden text-xs text-ink-3 sm:inline">autonomous multi-agent incident investigation</span>
-          <div className="ml-auto flex items-center gap-2">
-            <Badge tone={mode === "lean" ? "warn" : "neutral"}>{mode} mode</Badge>
-            {apiKey ? <Badge tone="good">your Gemini key</Badge> : health?.llm.gemini ? <Badge>shared demo key</Badge> : null}
-            <button onClick={() => setSettingsOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-ink-2 hover:bg-surface-3 hover:text-ink">
-              <Settings className="h-3.5 w-3.5" /> Settings
+          {view === "home" && (
+            <nav className="hidden items-center gap-6 text-[13px] text-ink-2 md:flex" aria-label="Sections">
+              <a href="#incidents" className="hover:text-ink">
+                Incidents
+              </a>
+              <a href="#replays" className="hover:text-ink">
+                Replays
+              </a>
+              <a href="#method" className="hover:text-ink">
+                Method
+              </a>
+              <a href={REPO_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 hover:text-ink">
+                Source <ArrowUpRight className="h-3 w-3" aria-hidden />
+              </a>
+            </nav>
+          )}
+          <div className="ml-auto flex items-center gap-4">
+            <ModelStatus health={health} apiKey={apiKey} />
+            <button onClick={() => setSettingsOpen(true)} className={btn("secondary", "sm")}>
+              Settings
+              <span className="font-mono text-[10.5px] text-ink-3">{mode}</span>
             </button>
           </div>
         </div>
-      </nav>
+      </header>
 
       {view === "run" ? (
         <RunView key={run.runId ?? "live"} state={run} events={events} replay={replay} initialRef={deepRef} onStop={() => abortRef.current?.abort()} onReset={reset} />
       ) : (
-        <main className="mx-auto w-full max-w-[1200px] space-y-10 px-4 py-10 sm:px-6">
-          <section className="space-y-4">
-            <Badge tone="crit">on-call, automated</Badge>
-            <h1 className="max-w-3xl text-4xl font-semibold leading-tight tracking-tight text-ink sm:text-5xl">
-              An incident response team of AI agents that <span className="text-crit">debugs production</span> — and proves it.
-            </h1>
-            <p className="max-w-3xl text-[15px] leading-relaxed text-ink-2">
-              A commander triages the page, four specialists dig through logs, metrics, traces and the change log with real tools, a skeptic tries to falsify the leading theory, and a scribe writes the postmortem.
-              Every claim cites evidence that is machine-checked against the telemetry — fabricated citations and cause-after-effect conclusions are flagged automatically.
-            </p>
-            <div className="flex flex-wrap gap-2 pt-1">
-              {(Object.keys(ROLE_META) as Array<keyof typeof ROLE_META>).map((r) => {
-                const m = ROLE_META[r];
-                const Icon = m.icon;
-                return (
-                  <span key={r} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-1 px-2.5 py-1 text-xs text-ink-2" title={m.blurb}>
-                    <Icon className="h-3.5 w-3.5" style={{ color: m.color }} aria-hidden /> {m.label}
-                  </span>
-                );
-              })}
-            </div>
-          </section>
-
-          {error && (
-            <div className="flex items-start justify-between gap-3 rounded-lg border border-crit/50 bg-crit/10 px-4 py-3 text-sm text-[#ffb0b0]">
-              <span>{error}</span>
-              <button onClick={() => setError(null)} aria-label="Dismiss">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-          {noLLM && (
-            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn">
-              <KeyRound className="h-4 w-4" /> This deployment has no shared LLM key. Add your own free Gemini key in Settings to run live — or watch a recorded investigation below.
-              <button onClick={() => setSettingsOpen(true)} className="rounded-md border border-warn/50 px-2 py-1 text-xs hover:bg-warn/10">
-                Open settings
-              </button>
-            </div>
-          )}
-
-          <section className="space-y-4">
-            <div className="flex items-end justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-ink">Page the war room</h2>
-                <p className="text-sm text-ink-2">Each scenario injects a realistic fault (with red herrings) into a simulated 15-component e-commerce platform. Every run uses a fresh random seed.</p>
-              </div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {scenarios.map((s) => (
-                <article key={s.id} className="flex flex-col rounded-xl border border-line bg-surface-1 p-4 transition-colors hover:border-ink-3">
-                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                    <Badge tone={s.difficulty === "hard" ? "crit" : s.difficulty === "medium" ? "warn" : "good"}>{s.difficulty}</Badge>
-                    {s.tags.slice(0, 2).map((t) => (
-                      <Badge key={t}>{t}</Badge>
-                    ))}
-                  </div>
-                  <h3 className="font-semibold text-ink">{s.title}</h3>
-                  <p className="mt-1 flex-1 text-[13px] leading-snug text-ink-2">{s.teaser}</p>
-                  <button
-                    onClick={() => start({ scenarioId: s.id })}
-                    disabled={Boolean(noLLM)}
-                    className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-lg bg-crit px-3 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <Play className="h-4 w-4" /> Investigate
+        <main className="mx-auto w-full max-w-[1240px] px-5 pb-24 sm:px-8">
+          {/* Hero */}
+          <section className="grid gap-12 pb-16 pt-14 lg:grid-cols-12 lg:gap-12 lg:pb-20 lg:pt-20">
+            <div className="lg:col-span-7">
+              <p className={label}>Incident investigation · {scenarios.length} live scenarios</p>
+              <h1 className="mt-5 font-serif text-[46px] font-[420] leading-[1.02] tracking-[-0.022em] text-ink sm:text-[64px]">
+                The on-call team
+                <br />
+                that shows its work.
+              </h1>
+              <p className="mt-7 max-w-[35rem] text-[16.5px] leading-[1.65] text-ink-2">
+                When an alert fires, WarRoom pages seven AI agents. They split the logs, metrics, traces and change history between them, argue over the cause and write the postmortem. Then
+                ordinary code checks every citation and confirms that the cause came before the effect.
+              </p>
+              <div className="mt-9 flex flex-wrap items-center gap-3">
+                <a href="#incidents" className={btn("primary")}>
+                  Start an investigation <ArrowRight className="h-4 w-4" aria-hidden />
+                </a>
+                {recordings[0] && (
+                  <button onClick={() => void openRecording(recordings[0].file)} className={btn("secondary")}>
+                    <Play className="h-3.5 w-3.5" aria-hidden /> Watch a recorded run
                   </button>
-                </article>
-              ))}
-              <CustomIncident onStart={start} disabled={Boolean(noLLM)} />
+                )}
+              </div>
+              <p className="mt-4 text-[12.5px] text-ink-3">No sign-in. A live run takes one to four minutes on Gemini&rsquo;s free tier.</p>
             </div>
+            <Roster health={health} className="lg:col-span-5 lg:mt-2" />
           </section>
 
+          {evalSummary && <EvalStrip s={evalSummary} />}
+
+          {/* Incidents */}
+          <section id="incidents" className="scroll-mt-20 pt-24">
+            <SectionHead
+              title="Open an incident"
+              text="Each scenario injects a realistic fault, with red herrings, into a simulated 15-component store: gateway, catalog, orders, payments, inventory and their databases. Every run draws a fresh seed, so the telemetry is never quite the same twice."
+            />
+            {error && (
+              <div className="mt-6 flex items-start justify-between gap-3 rounded-md border border-crit/30 bg-crit/[0.05] px-4 py-3 text-[13px] text-crit" role="alert">
+                <span>{error}</span>
+                <button onClick={() => setError(null)} aria-label="Dismiss" className="text-crit/70 hover:text-crit">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+            {noLLM && (
+              <div className="mt-6 flex flex-wrap items-center gap-3 rounded-md border border-warn/30 bg-warn/[0.06] px-4 py-3 text-[13px] text-warn">
+                This deployment has no shared model key. Add your own free Gemini key to run live, or watch a recorded run below.
+                <button onClick={() => setSettingsOpen(true)} className={cx(btn("secondary", "sm"), "ml-auto")}>
+                  Add a key
+                </button>
+              </div>
+            )}
+            <IncidentList scenarios={scenarios} disabled={noLLM} onStart={start} />
+          </section>
+
+          {/* Replays */}
           {(recordings.length > 0 || recent.length > 0) && (
-            <section className="grid gap-4 lg:grid-cols-2">
+            <section id="replays" className="scroll-mt-20 pt-24">
+              <SectionHead
+                title="Recorded runs"
+                text="Real investigations from the eval run, played back from their saved event logs and sped up. Nothing is sent to a model during playback, so these work even when the live quota is busy."
+              />
               {recordings.length > 0 && (
-                <Card title="Recorded investigations" icon={History}>
-                  <ul className="divide-y divide-line">
-                    {recordings.map((r) => (
-                      <li key={r.file} className="flex items-center gap-3 px-4 py-2.5">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm text-ink">{r.title}</div>
-                          <div className="truncate text-[11.5px] text-ink-3">
-                            {r.rootCause ?? ""} {r.durationMs ? `· ${fmtDuration(r.durationMs)}` : ""} {r.model ? `· ${r.model}` : ""}
-                          </div>
-                        </div>
-                        <button
-                          onClick={() =>
-                            fetch(`/recordings/${r.file}.json`)
-                              .then((x) => x.json())
-                              .then((j) => playRecording(j.events))
-                          }
-                          className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-ink-2 hover:bg-surface-3 hover:text-ink"
-                        >
-                          <Play className="h-3 w-3" /> Replay
+                <Table head={["Incident", "Seed", "Root cause found", "Model", "Time", ""]}>
+                  {recordings.map((r) => (
+                    <tr key={r.file} className="group transition-colors hover:bg-surface-2/60">
+                      <td className="px-4 py-3 text-ink">{r.title}</td>
+                      <td className="px-4 py-3 font-mono text-[12px] text-ink-2">{r.file.match(/-(\d+)$/)?.[1] ?? ""}</td>
+                      <td className="px-4 py-3 text-ink-2">{r.rootCause ?? ""}</td>
+                      <td className="px-4 py-3 font-mono text-[12px] text-ink-3">{shortModel(r.model)}</td>
+                      <td className="px-4 py-3 font-mono text-[12px] tabular-nums text-ink-2">{r.durationMs ? fmtDuration(r.durationMs) : ""}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button onClick={() => void openRecording(r.file)} className={cx(btn("secondary", "sm"), "group-hover:border-ink group-hover:bg-ink group-hover:text-surface-1")}>
+                          <Play className="h-3 w-3" aria-hidden /> Replay
                         </button>
-                      </li>
-                    ))}
-                  </ul>
-                </Card>
+                      </td>
+                    </tr>
+                  ))}
+                </Table>
               )}
               {recent.length > 0 && (
-                <Card title="Recent runs on this server" icon={History}>
-                  <ul className="divide-y divide-line">
+                <>
+                  <h3 className={cx(label, "mt-10")}>Recent runs on this server</h3>
+                  <Table head={["Incident", "Status", "Root cause found", "Time", ""]} className="mt-3">
                     {recent.slice(0, 8).map((r) => (
-                      <li key={r.id} className="flex items-center gap-3 px-4 py-2.5">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm text-ink">{r.title}</div>
-                          <div className="truncate text-[11.5px] text-ink-3">
-                            {r.status} {r.rootCause ? `· ${r.rootCause}` : ""} {r.durationMs ? `· ${fmtDuration(r.durationMs)}` : ""}
-                          </div>
-                        </div>
-                        <a href={`/?run=${r.id}`} className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-ink-2 hover:bg-surface-3 hover:text-ink">
-                          Open
-                        </a>
-                      </li>
+                      <tr key={r.id} className="transition-colors hover:bg-surface-2/60">
+                        <td className="px-4 py-3 text-ink">{r.title}</td>
+                        <td className="px-4 py-3 font-mono text-[12px] text-ink-2">{r.status}</td>
+                        <td className="px-4 py-3 text-ink-2">{r.rootCause ?? ""}</td>
+                        <td className="px-4 py-3 font-mono text-[12px] tabular-nums text-ink-2">{r.durationMs ? fmtDuration(r.durationMs) : ""}</td>
+                        <td className="px-4 py-2.5 text-right">
+                          <a href={`/?run=${r.id}`} className={btn("secondary", "sm")}>
+                            Open
+                          </a>
+                        </td>
+                      </tr>
                     ))}
-                  </ul>
-                </Card>
+                  </Table>
+                </>
               )}
             </section>
           )}
@@ -302,8 +314,24 @@ export function WarRoomApp({ scenarios }: { scenarios: ScenarioSummary[] }) {
         </main>
       )}
 
-      <footer className="mt-auto border-t border-line px-6 py-4 text-center text-[11px] text-ink-3">
-        WarRoom · built for the Zyrelyx Global AI Hackathon 2026 · simulated telemetry, real agents · reports are drafts for human review
+      <footer className="mt-auto border-t border-line">
+        <div className={cx("mx-auto flex flex-wrap items-center gap-x-8 gap-y-3 px-5 py-6 text-[12.5px] text-ink-3 sm:px-8", wide ? "max-w-[1440px]" : "max-w-[1240px]")}>
+          <span className="flex items-center gap-2 text-ink-2">
+            <Logo className="h-3.5 w-3.5 rounded-[3px]" /> WarRoom
+          </span>
+          <span>Built for the Zyrelyx Global AI Hackathon 2026. Simulated telemetry, real agents. Reports are drafts for a human to review.</span>
+          <span className="flex gap-5 sm:ml-auto">
+            <a href={REPO_URL} target="_blank" rel="noreferrer" className="hover:text-ink">
+              Source
+            </a>
+            <a href={`${REPO_URL}/blob/main/eval/RESULTS.md`} target="_blank" rel="noreferrer" className="hover:text-ink">
+              Eval results
+            </a>
+            <a href="/api/sample-bundle" className="hover:text-ink">
+              Sample bundle
+            </a>
+          </span>
+        </div>
       </footer>
 
       {settingsOpen && (
@@ -326,31 +354,180 @@ export function WarRoomApp({ scenarios }: { scenarios: ScenarioSummary[] }) {
   );
 }
 
+function ModelStatus({ health, apiKey }: { health: Health | null; apiKey: string }) {
+  if (!health && !apiKey) return <span className="hidden font-mono text-[11px] text-ink-3 sm:inline">checking models…</span>;
+  const ok = Boolean(apiKey || health?.llm.gemini || health?.llm.fallback);
+  return (
+    <span className="hidden items-center gap-2 font-mono text-[11px] text-ink-2 sm:inline-flex" title={ok ? "Model reachable for live runs" : "No shared key on this deployment"}>
+      <span className={cx("h-1.5 w-1.5 rounded-full", ok ? "bg-good" : "bg-warn")} aria-hidden />
+      {ok ? `${health?.llm.smart[0] ?? "gemini"}${apiKey ? " · your key" : ""}` : "no shared key"}
+    </span>
+  );
+}
+
+function Roster({ health, className }: { health: Health | null; className?: string }) {
+  const model = (tier: "smart" | "fast") => shortModel(health?.llm[tier][0]) || tier;
+  return (
+    <aside className={cx("self-start rounded-md border border-line bg-surface-1", className)} aria-label="Agents">
+      <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+        <span className={label}>On-call roster</span>
+        <span className="font-mono text-[11px] text-ink-3">7 agents</span>
+      </div>
+      <ul className="divide-y divide-line">
+        {ROLES.map((r) => {
+          const m = ROLE_META[r];
+          return (
+            <li key={r} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 px-4 py-2.5">
+              <RoleMark role={r} className="mt-[6px]" />
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-medium text-ink">{m.label}</div>
+                <div className="text-[12.5px] leading-snug text-ink-2">{m.blurb}</div>
+              </div>
+              <span className="mt-[3px] font-mono text-[10.5px] text-ink-3">{model(m.tier)}</span>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex items-start gap-3 border-t border-line bg-surface-2/50 px-4 py-2.5">
+        <span className="mt-[6px] inline-block h-2 w-2 shrink-0 rounded-[2px] border border-ink" aria-hidden />
+        <div className="text-[12.5px] leading-snug text-ink-2">
+          <span className="font-medium text-ink">Verifier.</span> Plain code, no model: resolves every citation and checks that the trigger precedes the first anomaly.
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function EvalStrip({ s }: { s: EvalSummary }) {
+  const cells = [
+    { value: `${s.correct}/${s.runs}`, text: "root causes correct: service, category and the triggering change" },
+    { value: s.citationPrecision, text: "citation precision: share of cited evidence that actually exists" },
+    { value: s.evidenceRecall, text: "key-evidence recall against each scenario's ground truth" },
+    { value: `${s.medianDurationS}s`, text: `median time to a verified report, ${s.meanLlmCalls} model calls on average` },
+  ];
+  return (
+    <section aria-label="Benchmark results" className="border-y border-line">
+      <div className="grid grid-cols-2 gap-px bg-line lg:grid-cols-4">
+        {cells.map((c) => (
+          <div key={c.text} className="bg-bg px-1 py-7 sm:px-6 lg:first:pl-0">
+            <div className="font-serif text-[42px] font-[420] leading-none tracking-[-0.02em] text-ink tabular-nums">{c.value}</div>
+            <p className="mt-3 max-w-[24ch] text-[13px] leading-snug text-ink-2">{c.text}</p>
+          </div>
+        ))}
+      </div>
+      <p className="border-t border-line py-3 text-[12px] leading-relaxed text-ink-3">
+        From <code>npm run eval</code>: {s.runs} runs ({s.scenarios} scenarios × {s.seeds} unseen seeds), {shortModel(s.smart)} with {shortModel(s.fast)}, graded against ground truth with no LLM judge. A small sample, not
+        a general benchmark.{" "}
+        <a href={`${REPO_URL}/blob/main/eval/RESULTS.md`} target="_blank" rel="noreferrer" className="text-ink-2 underline decoration-line-strong underline-offset-2 hover:text-ink">
+          Per-run results
+        </a>
+      </p>
+    </section>
+  );
+}
+
+function SectionHead({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="grid gap-4 lg:grid-cols-12">
+      <h2 className="font-serif text-[32px] font-[420] leading-[1.1] tracking-[-0.015em] text-ink lg:col-span-5">{title}</h2>
+      <p className="max-w-[58ch] text-[14.5px] leading-relaxed text-ink-2 lg:col-span-7 lg:pt-1.5">{text}</p>
+    </div>
+  );
+}
+
+function Table({ head, children, className }: { head: string[]; children: ReactNode; className?: string }) {
+  return (
+    <div className={cx("scroll-thin mt-8 overflow-x-auto rounded-md border border-line bg-surface-1", className)}>
+      <table className="w-full min-w-[640px] text-left text-[13px]">
+        <thead>
+          <tr className="border-b border-line">
+            {head.map((h, i) => (
+              <th key={i} scope="col" className={cx(label, "px-4 py-2.5 font-normal")}>
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function Difficulty({ level }: { level: ScenarioSummary["difficulty"] }) {
+  const n = level === "easy" ? 1 : level === "medium" ? 2 : 3;
+  return (
+    <div className="flex items-center gap-2.5" title={`Difficulty: ${level}`}>
+      <span className="flex items-end gap-[3px]" aria-hidden>
+        {[0, 1, 2].map((i) => (
+          <span key={i} className={cx("w-[4px] rounded-[1px]", i < n ? "bg-ink" : "bg-line-strong")} style={{ height: 6 + i * 3 }} />
+        ))}
+      </span>
+      <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-ink-2">{level}</span>
+    </div>
+  );
+}
+
+const ROW = "grid gap-3 px-5 py-5 md:grid-cols-[112px_minmax(0,1fr)_auto] md:items-center md:gap-8";
+
+function IncidentList({ scenarios, disabled, onStart }: { scenarios: ScenarioSummary[]; disabled: boolean; onStart: (b: Record<string, unknown>) => void }) {
+  const [byo, setByo] = useState(false);
+  return (
+    <ul className="mt-8 divide-y divide-line rounded-md border border-line bg-surface-1">
+      {scenarios.map((s) => (
+        <li key={s.id} className={cx(ROW, "group transition-colors hover:bg-surface-2/50")}>
+          <Difficulty level={s.difficulty} />
+          <div className="min-w-0">
+            <h3 className="text-[15.5px] font-medium text-ink">{s.title}</h3>
+            <p className="mt-1 max-w-[68ch] text-[13.5px] leading-relaxed text-ink-2">{s.teaser}</p>
+            <p className="mt-2 font-mono text-[11px] text-ink-3">{s.tags.join("  ·  ")}</p>
+          </div>
+          <button
+            onClick={() => onStart({ scenarioId: s.id })}
+            disabled={disabled}
+            className={cx(btn("secondary"), "justify-self-start group-hover:border-ink group-hover:bg-ink group-hover:text-surface-1 md:justify-self-end")}
+          >
+            Investigate <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </li>
+      ))}
+      <li className={ROW}>
+        <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-ink-2">Your data</span>
+        <div className="min-w-0">
+          <h3 className="text-[15.5px] font-medium text-ink">Bring your own incident</h3>
+          <p className="mt-1 max-w-[68ch] text-[13.5px] leading-relaxed text-ink-2">Paste raw log lines, or upload a JSON bundle of logs, metrics, traces and changes exported from your own stack.</p>
+        </div>
+        <button onClick={() => setByo((o) => !o)} aria-expanded={byo} className={cx(btn("secondary"), "justify-self-start md:justify-self-end")}>
+          {byo ? (
+            "Close"
+          ) : (
+            <>
+              <Upload className="h-3.5 w-3.5" aria-hidden /> Add telemetry
+            </>
+          )}
+        </button>
+      </li>
+      {byo && (
+        <li className="bg-surface-2/40 px-5 py-5">
+          <CustomIncident onStart={onStart} disabled={disabled} />
+        </li>
+      )}
+    </ul>
+  );
+}
+
+const FIELD = "w-full rounded-[5px] border border-line-strong bg-surface-1 px-3 py-2 text-[13px] text-ink outline-none placeholder:text-ink-3 focus:border-ink";
+
 function CustomIncident({ onStart, disabled }: { onStart: (b: Record<string, unknown>) => void; disabled: boolean }) {
   const [tab, setTab] = useState<"logs" | "json">("logs");
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-
-  if (!open)
-    return (
-      <article className="flex flex-col rounded-xl border border-dashed border-line bg-surface-1/50 p-4">
-        <div className="mb-2">
-          <Badge tone="accent">your data</Badge>
-        </div>
-        <h3 className="font-semibold text-ink">Bring your own incident</h3>
-        <p className="mt-1 flex-1 text-[13px] leading-snug text-ink-2">Paste raw logs, or upload a JSON telemetry bundle (logs, metrics, traces, changes) exported from your stack.</p>
-        <button onClick={() => setOpen(true)} className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-lg border border-line px-3 py-2 text-sm text-ink hover:bg-surface-3">
-          <Upload className="h-4 w-4" /> Add telemetry
-        </button>
-      </article>
-    );
 
   const submit = () => {
     setErr(null);
     if (tab === "logs") {
-      if (title.trim().length < 3) return setErr("Describe the alert (e.g. “Checkout 5xx above 5%”).");
+      if (title.trim().length < 3) return setErr("Describe the alert, e.g. “Checkout 5xx above 5%”.");
       if (!text.trim()) return setErr("Paste some log lines.");
       onStart({ rawLogs: { text, alertTitle: title.trim() } });
     } else {
@@ -363,98 +540,109 @@ function CustomIncident({ onStart, disabled }: { onStart: (b: Record<string, unk
   };
 
   return (
-    <article className="flex flex-col gap-2 rounded-xl border border-accent/50 bg-surface-1 p-4 sm:col-span-2 lg:col-span-3">
-      <div className="flex items-center gap-2">
-        <h3 className="font-semibold text-ink">Bring your own incident</h3>
-        <div className="ml-auto flex rounded-lg border border-line p-0.5 text-xs">
-          {(["logs", "json"] as const).map((t) => (
-            <button key={t} onClick={() => setTab(t)} className={cx("rounded-md px-2.5 py-1", tab === t ? "bg-surface-3 text-ink" : "text-ink-2")}>
-              {t === "logs" ? "Paste logs" : "JSON bundle"}
-            </button>
-          ))}
-        </div>
-        <button onClick={() => setOpen(false)} aria-label="Close" className="text-ink-3 hover:text-ink">
-          <X className="h-4 w-4" />
-        </button>
+    <div className="space-y-3 md:pl-[144px]">
+      <div className="inline-flex rounded-[5px] border border-line-strong bg-surface-1 p-0.5 text-[12px]" role="tablist">
+        {(["logs", "json"] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cx("rounded-[3px] px-3 py-1", tab === t ? "bg-ink text-surface-1" : "text-ink-2 hover:text-ink")}>
+            {t === "logs" ? "Paste logs" : "JSON bundle"}
+          </button>
+        ))}
       </div>
-      {tab === "logs" && (
-        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Alert title, e.g. “Checkout 5xx above 5%”" className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-accent" />
-      )}
+      {tab === "logs" && <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Alert title, e.g. “Checkout 5xx above 5%”" aria-label="Alert title" className={FIELD} />}
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={8}
         spellCheck={false}
+        aria-label={tab === "logs" ? "Log lines" : "Telemetry bundle JSON"}
         placeholder={
           tab === "logs"
             ? "2026-12-05T14:02:11Z ERROR [payments-svc] TimeoutError: pool exhausted\n{\"ts\":\"2026-12-05T14:02:12Z\",\"level\":\"error\",\"service\":\"orders-svc\",\"message\":\"upstream 504\"}"
             : '{ "alert": { "title": "…", "service": "…" }, "logs": [...], "metrics": {...}, "changes": [...] }'
         }
-        className="scroll-thin rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-ink outline-none focus:border-accent"
+        className={cx(FIELD, "scroll-thin font-mono text-[12px] leading-relaxed")}
       />
       <div className="flex flex-wrap items-center gap-3">
         {tab === "json" && (
           <>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-ink-2 hover:bg-surface-3">
-              <Upload className="h-3.5 w-3.5" /> Load file
+            <label className={cx(btn("secondary", "sm"), "cursor-pointer")}>
+              <Upload className="h-3.5 w-3.5" aria-hidden /> Load file
               <input type="file" accept="application/json,.json" className="hidden" onChange={async (e) => e.target.files?.[0] && setText(await e.target.files[0].text())} />
             </label>
-            <a href="/api/sample-bundle" className="inline-flex items-center gap-1.5 text-xs text-accent hover:underline">
-              <FlaskConical className="h-3.5 w-3.5" /> Download a sample bundle
+            <a href="/api/sample-bundle" className="text-[12px] text-ink-2 underline decoration-line-strong underline-offset-2 hover:text-ink">
+              Download a sample bundle
             </a>
           </>
         )}
-        {err && <span className="text-xs text-[#ff9a9a]">{err}</span>}
-        <button onClick={submit} disabled={disabled} className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-crit px-3 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-40">
-          <Play className="h-4 w-4" /> Investigate
+        {err && <span className="text-[12px] text-crit">{err}</span>}
+        <button onClick={submit} disabled={disabled} className={cx(btn("primary"), "ml-auto")}>
+          Investigate <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </button>
       </div>
-    </article>
+    </div>
   );
 }
 
 function SettingsDialog({ apiKey, mode, health, onClose, onSave }: { apiKey: string; mode: RunMode; health: Health | null; onClose: () => void; onSave: (k: string, m: RunMode) => void }) {
   const [k, setK] = useState(apiKey);
   const [m, setM] = useState<RunMode>(mode);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div className="fade-in w-full max-w-lg rounded-xl border border-line bg-surface-1 p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Settings">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-semibold text-ink">Settings</h2>
-          <button onClick={onClose} aria-label="Close">
-            <X className="h-4 w-4 text-ink-2" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/25 p-4" onClick={onClose}>
+      <div className="fade-in w-full max-w-[520px] rounded-md border border-line bg-surface-1 shadow-[0_24px_60px_-20px_rgba(26,25,22,0.35)]" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Settings">
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <h2 className="text-[14px] font-semibold text-ink">Settings</h2>
+          <button onClick={onClose} aria-label="Close" className={btn("ghost", "sm")}>
+            <X className="h-4 w-4" />
           </button>
         </div>
-        <label className="block text-sm text-ink">Your Gemini API key (optional)</label>
-        <p className="mb-2 text-xs text-ink-2">
-          Free at{" "}
-          <a className="text-accent hover:underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
-            aistudio.google.com/apikey
-          </a>
-          . Kept in this browser tab only (sessionStorage), sent with each run, never stored or logged by the server.
-        </p>
-        <input type="password" value={k} onChange={(e) => setK(e.target.value.trim())} placeholder="AIza…" className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-sm text-ink outline-none focus:border-accent" />
-        <div className="mt-5 text-sm text-ink">Investigation depth</div>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {(["standard", "lean"] as const).map((x) => (
-            <button key={x} onClick={() => setM(x)} className={cx("rounded-lg border p-3 text-left", m === x ? "border-accent bg-accent/10" : "border-line")}>
-              <div className="text-sm font-medium text-ink">{x === "standard" ? "Standard" : "Lean"}</div>
-              <div className="text-xs text-ink-2">{x === "standard" ? "4 specialists, up to 2 skeptic rounds (~15–30 LLM calls)" : "≤3 specialists, 1 round — kinder to free-tier quotas"}</div>
-            </button>
-          ))}
-        </div>
-        {health && (
-          <div className="mt-5 rounded-lg border border-line bg-bg p-3 text-[11.5px] text-ink-2">
-            <div>Server key: {health.llm.gemini ? "configured" : "none"} · fallback: {health.llm.fallback ?? "none"} · storage: {health.storage}</div>
-            <div className="mt-1 font-mono">smart: {health.llm.smart.join(" → ")}</div>
-            <div className="font-mono">fast: {health.llm.fast.join(" → ")}</div>
+        <div className="space-y-6 px-5 py-5">
+          <div>
+            <label htmlFor="apikey" className="text-[13px] font-medium text-ink">
+              Your Gemini API key <span className="font-normal text-ink-3">(optional)</span>
+            </label>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-ink-2">
+              Free at{" "}
+              <a className="text-ink underline decoration-line-strong underline-offset-2" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+                aistudio.google.com/apikey
+              </a>
+              . Kept in this tab only (sessionStorage) and sent with each run. The server never stores or logs it.
+            </p>
+            <input id="apikey" type="password" value={k} onChange={(e) => setK(e.target.value.trim())} placeholder="AIza…" className={cx(FIELD, "mt-2.5 font-mono")} autoComplete="off" />
           </div>
-        )}
-        <div className="mt-5 flex justify-end gap-2">
-          <button onClick={onClose} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-2">
+          <fieldset>
+            <legend className="text-[13px] font-medium text-ink">Investigation depth</legend>
+            <div className="mt-2.5 grid grid-cols-2 gap-2">
+              {(["standard", "lean"] as const).map((x) => (
+                <button key={x} onClick={() => setM(x)} aria-pressed={m === x} className={cx("rounded-[5px] border p-3 text-left transition-colors", m === x ? "border-ink bg-surface-1 shadow-[inset_0_0_0_1px_var(--text-primary)]" : "border-line-strong hover:bg-surface-2")}>
+                  <div className="text-[13px] font-medium text-ink">{x === "standard" ? "Standard" : "Lean"}</div>
+                  <div className="mt-0.5 text-[12px] leading-snug text-ink-2">{x === "standard" ? "Four specialists, up to two skeptic rounds" : "Up to three specialists, one round. Easier on free-tier quota"}</div>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          {health && (
+            <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-y-1.5 rounded-[5px] border border-line bg-surface-2/60 px-3.5 py-3 font-mono text-[11px] text-ink-2">
+              <dt className="text-ink-3">server key</dt>
+              <dd>{health.llm.gemini ? "configured" : "none"}</dd>
+              <dt className="text-ink-3">reasoning</dt>
+              <dd className="truncate">{health.llm.smart.join(" → ")}</dd>
+              <dt className="text-ink-3">specialists</dt>
+              <dd className="truncate">{health.llm.fast.join(" → ")}</dd>
+              <dt className="text-ink-3">storage</dt>
+              <dd>{health.storage}</dd>
+            </dl>
+          )}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-line px-5 py-3.5">
+          <button onClick={onClose} className={btn("ghost")}>
             Cancel
           </button>
-          <button onClick={() => onSave(k, m)} className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-bg">
+          <button onClick={() => onSave(k, m)} className={btn("primary")}>
             Save
           </button>
         </div>

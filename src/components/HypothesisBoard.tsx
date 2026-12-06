@@ -1,8 +1,9 @@
 "use client";
 
-import { Scale, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
 import type { HypothesisBoard as Board, SkepticVerdict } from "@/lib/agents/schemas";
-import { Badge, ConfidenceBar, RefChip, cx } from "./ui";
+import { Meter, RefChip, RoleMark, Tag, cx, label } from "./ui";
+
+const VERDICT_TONE = { confirmed: "good", refuted: "crit" } as const;
 
 export function HypothesisBoardView({
   board,
@@ -15,82 +16,92 @@ export function HypothesisBoardView({
   verdicts: Array<{ round: number; hypothesisId: string; verdict: SkepticVerdict }>;
   onRef: (r: string) => void;
 }) {
-  if (!board) return <p className="px-4 py-6 text-sm text-ink-3">Hypotheses appear once the commander has triaged the alert.</p>;
+  if (!board) return <p className="px-4 py-8 text-[13px] text-ink-3">Hypotheses appear once the commander has triaged the alert.</p>;
   return (
-    <div className="space-y-3 p-4">
-      <p className="text-[12.5px] leading-relaxed text-ink-2">{board.assessment}</p>
-      {source === "triage" && <Badge>initial hypotheses — not yet tested</Badge>}
-      <ul className="space-y-2">
+    <div className="p-4">
+      <p className="text-[13px] leading-relaxed text-ink-2">{board.assessment}</p>
+      <ol className="mt-4 space-y-2.5">
         {board.hypotheses.map((h) => {
           const verdict = [...verdicts].reverse().find((v) => v.hypothesisId === h.id)?.verdict;
           const lead = h.id === board.leading_id && source === "synthesis";
+          const refuted = h.status === "refuted";
           return (
-            <li key={h.id} className={cx("fade-in rounded-lg border p-3", lead ? "border-accent/60 bg-accent/5" : h.status === "refuted" ? "border-line/60 opacity-60" : "border-line")}>
-              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                <span className="font-mono text-[11px] text-ink-3">{h.id}</span>
-                {lead && <Badge tone="accent">leading</Badge>}
-                {h.status === "refuted" && <Badge tone="crit">refuted</Badge>}
-                <Badge>{h.root_cause_service}</Badge>
-                <Badge>{h.category.replace(/_/g, " ")}</Badge>
-                {h.causal_change && <RefChip refId={h.causal_change} onOpen={onRef} />}
-                {verdict && (
-                  <Badge tone={verdict.verdict === "confirmed" ? "good" : verdict.verdict === "refuted" ? "crit" : "warn"}>
-                    {verdict.verdict === "confirmed" ? <ShieldCheck className="h-3 w-3" /> : verdict.verdict === "refuted" ? <ShieldAlert className="h-3 w-3" /> : <ShieldQuestion className="h-3 w-3" />}
-                    skeptic: {verdict.verdict}
-                  </Badge>
+            <li key={h.id} className={cx("fade-in rounded-[5px] border p-3.5", lead ? "border-ink shadow-[inset_0_0_0_0.5px_var(--text-primary)]" : "border-line", refuted && "opacity-60")}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-0.5 font-mono text-[11px] text-ink-3">{h.id}</span>
+                {lead && <Tag tone="ink">Leading</Tag>}
+                {refuted && <Tag tone="crit">Refuted</Tag>}
+                {verdict && <Tag tone={VERDICT_TONE[verdict.verdict as keyof typeof VERDICT_TONE] ?? "warn"}>skeptic: {verdict.verdict}</Tag>}
+              </div>
+              <p className={cx("mt-2 text-[13.5px] leading-snug", refuted ? "text-ink-2 line-through decoration-ink-3/60" : "text-ink")}>{h.statement}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-ink-3">
+                <span className="text-ink-2">{h.root_cause_service}</span>
+                <span>·</span>
+                <span>{h.category.replace(/_/g, " ")}</span>
+                {h.causal_change && (
+                  <>
+                    <span>·</span>
+                    <RefChip refId={h.causal_change} onOpen={onRef} />
+                  </>
                 )}
               </div>
-              <p className={cx("text-[13px] leading-snug", h.status === "refuted" ? "text-ink-2 line-through decoration-ink-3/50" : "text-ink")}>{h.statement}</p>
               {source === "synthesis" && (
-                <div className="mt-2">
-                  <ConfidenceBar value={h.confidence} tone={h.status === "refuted" ? "muted" : lead ? "accent" : "muted"} />
+                <div className="mt-3">
+                  <Meter value={h.confidence} tone={lead && !refuted ? "ink" : "muted"} />
                 </div>
               )}
               {(h.supporting_evidence.length > 0 || h.contradicting_evidence.length > 0) && (
-                <div className="mt-2 space-y-1 text-[11px]">
-                  {h.supporting_evidence.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-ink-3">for:</span>
-                      {h.supporting_evidence.slice(0, 6).map((r) => (
-                        <RefChip key={r} refId={r} onOpen={onRef} />
-                      ))}
-                    </div>
-                  )}
-                  {h.contradicting_evidence.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-ink-3">against:</span>
-                      {h.contradicting_evidence.slice(0, 6).map((r) => (
-                        <RefChip key={r} refId={r} onOpen={onRef} />
-                      ))}
-                    </div>
-                  )}
+                <div className="mt-3 space-y-1.5">
+                  {h.supporting_evidence.length > 0 && <EvidenceRow name="for" refs={h.supporting_evidence} onRef={onRef} />}
+                  {h.contradicting_evidence.length > 0 && <EvidenceRow name="against" refs={h.contradicting_evidence} onRef={onRef} />}
                 </div>
               )}
             </li>
           );
         })}
-      </ul>
+      </ol>
       {verdicts.length > 0 && (
-        <div className="space-y-2">
-          {verdicts.map((v, i) => (
-            <div key={i} className="rounded-lg border border-[#e24d8b]/40 bg-[#e24d8b]/5 p-3">
-              <div className="mb-1 flex items-center gap-2 text-[12px] font-semibold text-ink">
-                <Scale className="h-3.5 w-3.5 text-[#e24d8b]" aria-hidden /> Skeptic review · round {v.round} · {v.hypothesisId}:{" "}
-                <span className={v.verdict.verdict === "confirmed" ? "text-[#7ee08a]" : v.verdict.verdict === "refuted" ? "text-[#ff9a9a]" : "text-warn"}>{v.verdict.verdict}</span>
+        <div className="mt-6 border-t border-line pt-4">
+          <h3 className={label}>Skeptic review</h3>
+          <div className="mt-3 space-y-5">
+            {verdicts.map((v, i) => (
+              <div key={i} className="fade-in">
+                <div className="flex flex-wrap items-center gap-2">
+                  <RoleMark role="skeptic" />
+                  <span className="text-[12.5px] font-medium text-ink">
+                    Round {v.round} · {v.hypothesisId}
+                  </span>
+                  <Tag tone={VERDICT_TONE[v.verdict.verdict as keyof typeof VERDICT_TONE] ?? "warn"}>{v.verdict.verdict}</Tag>
+                </div>
+                <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-2">{v.verdict.reasoning}</p>
+                <ul className="mt-2 space-y-1.5">
+                  {v.verdict.checks.map((c, j) => (
+                    <li key={j} className="grid grid-cols-[14px_minmax(0,1fr)] gap-1.5 text-[12px] leading-snug">
+                      <span className={cx("font-mono", c.outcome === "passed" ? "text-good" : c.outcome === "failed" ? "text-crit" : "text-warn")} aria-label={c.outcome}>
+                        {c.outcome === "passed" ? "✓" : c.outcome === "failed" ? "✕" : "?"}
+                      </span>
+                      <span>
+                        <span className="text-ink">{c.question}</span> <span className="text-ink-3">{c.result}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <p className="text-[12px] leading-snug text-ink-2">{v.verdict.reasoning}</p>
-              <ul className="mt-2 space-y-1">
-                {v.verdict.checks.map((c, j) => (
-                  <li key={j} className="text-[11.5px] text-ink-2">
-                    <span className={c.outcome === "passed" ? "text-[#7ee08a]" : c.outcome === "failed" ? "text-[#ff9a9a]" : "text-warn"}>{c.outcome === "passed" ? "✓" : c.outcome === "failed" ? "✗" : "?"}</span> {c.question}{" "}
-                    <span className="text-ink-3">— {c.result}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function EvidenceRow({ name, refs, onRef }: { name: string; refs: string[]; onRef: (r: string) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <span className="w-[52px] font-mono text-[10.5px] text-ink-3">{name}</span>
+      {refs.slice(0, 6).map((r) => (
+        <RefChip key={r} refId={r} onOpen={onRef} />
+      ))}
     </div>
   );
 }
