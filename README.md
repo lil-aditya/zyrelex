@@ -2,7 +2,7 @@
 
 **WarRoom** is an autonomous multi-agent system that investigates production incidents the way a good on-call team does. A **Commander** triages the page. Four **specialists** (logs, metrics, traces, changes) dig through telemetry with real tools. A **Skeptic** tries to falsify the leading theory. A **Scribe** writes the postmortem. Every claim cites evidence (`L-1832`, `M:payments-db/queries_per_s`, `T-9f3a1c0b`, `C-4471`), and deterministic guardrails check that evidence against the telemetry: fabricated citations and cause-after-effect conclusions are flagged, not trusted.
 
-- **Live demo:** _add your Vercel URL here_
+- **Live demo:** https://zyrelex.vercel.app (no sign-in; if the shared daily quota is used up, paste your own free Gemini key in **Settings**, or open **Recorded investigations** to replay real runs)
 - **Video walkthrough:** _add your YouTube/Vimeo link here_
 - Built for the Zyrelyx Global AI Hackathon (Dec 1–7, 2026)
 
