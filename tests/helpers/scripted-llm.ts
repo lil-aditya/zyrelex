@@ -12,7 +12,7 @@ export class ScriptedProvider implements LLMProvider {
   readonly model = "scripted-1";
   readonly key = "scripted";
   calls = 0;
-  constructor(private readonly opts: { failSpecialists?: boolean; verdict?: "confirmed" | "refuted" } = {}) {}
+  constructor(private readonly opts: { failSpecialists?: boolean; failResponder?: boolean; verdict?: "confirmed" | "refuted" } = {}) {}
 
   async generate(req: LLMRequest): Promise<LLMResponse> {
     this.calls++;
@@ -74,6 +74,20 @@ export class ScriptedProvider implements LLMProvider {
     }
     if (names.includes("submit_followup")) {
       return call("submit_followup", { rationale: "check traces", assignments: [{ agent: "traces", objective: "find error origin", focus_services: ["payments-svc"] }] });
+    }
+    if (names.includes("submit_remediation")) {
+      if (this.opts.failResponder) throw new Error("scripted responder failure");
+      if (!forced && !lastTool) return call("dry_run_remediation", { type: "restart_service", target: "payments-svc" });
+      return call("submit_remediation", {
+        summary: "Restart payments-svc.",
+        candidates: [
+          { type: "restart_service", target: "payments-svc", rationale: "clears state", expected_effect: "recovery", risk: "low" },
+          { type: "rollback_change", target: "C-0000", rationale: "made-up change", expected_effect: "recovery", risk: "low" },
+        ],
+        recommended: 1,
+        rollback_plan: "none needed",
+        watch: ["M:web-gateway/error_rate"],
+      });
     }
     if (names.includes("submit_report")) {
       return call("submit_report", {
