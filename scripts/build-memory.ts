@@ -15,6 +15,11 @@ const DIR = "public/recordings";
 const index = JSON.parse(readFileSync(`${DIR}/index.json`, "utf8")) as Array<{ file: string; fix?: string }>;
 const cases: IncidentCase[] = [];
 
+// Only runs whose diagnosis matched ground truth become seed cases: the stand-in
+// for a human confirming the postmortem before it is remembered.
+const evalRows = JSON.parse(readFileSync("eval/results.json", "utf8")).rows as Array<{ scenario: string; seed: number; grade?: { correct: boolean } }>;
+const confirmed = new Set(evalRows.filter((r) => r.grade?.correct).map((r) => `${r.scenario}-${r.seed}`));
+
 for (const entry of index) {
   const { file } = entry;
   const { events } = JSON.parse(readFileSync(`${DIR}/${file}.json`, "utf8")) as { events: RunEvent[] };
@@ -31,6 +36,10 @@ for (const entry of index) {
   if (rem?.type === "remediation") {
     const pick = rem.results[rem.recommended];
     entry.fix = `${pick.label} · ${pick.outcome.replace("_", " ")}`;
+  }
+  if (!confirmed.has(file)) {
+    console.log(`skip ${file}: diagnosis not confirmed by the eval grader`);
+    continue;
   }
   const c = buildCase(store, file.replace(/[^a-z0-9]/gi, "").slice(-6), report.report, report.verification, best && best.outcome !== "invalid" ? best : undefined);
   c.createdAt = done.at;

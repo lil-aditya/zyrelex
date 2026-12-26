@@ -282,7 +282,7 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
                       <td className="px-4 py-3 font-mono text-[12px] text-ink-2">{r.file.match(/-(\d+)$/)?.[1] ?? ""}</td>
                       <td className="px-4 py-3 text-ink-2">{r.rootCause ?? ""}</td>
                       <td className="px-4 py-3 text-[12.5px] text-ink-2">{r.fix ?? <span className="font-mono text-[12px] text-ink-3">{shortModel(r.model)}</span>}</td>
-                      <td className="px-4 py-3 font-mono text-[12px] tabular-nums text-ink-2">{r.durationMs ? fmtDuration(r.durationMs) : ""}</td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-[12px] tabular-nums text-ink-2">{r.durationMs ? fmtDuration(r.durationMs) : ""}</td>
                       <td className="px-4 py-2.5 text-right">
                         <button onClick={() => void openRecording(r.file)} className={cx(btn("secondary", "sm"), "group-hover:border-ink group-hover:bg-ink group-hover:text-surface-1")}>
                           <Play className="h-3 w-3" aria-hidden /> Replay
@@ -301,7 +301,7 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
                         <td className="px-4 py-3 text-ink">{r.title}</td>
                         <td className="px-4 py-3 font-mono text-[12px] text-ink-2">{r.status}</td>
                         <td className="px-4 py-3 text-ink-2">{r.rootCause ?? ""}</td>
-                        <td className="px-4 py-3 font-mono text-[12px] tabular-nums text-ink-2">{r.durationMs ? fmtDuration(r.durationMs) : ""}</td>
+                        <td className="whitespace-nowrap px-4 py-3 font-mono text-[12px] tabular-nums text-ink-2">{r.durationMs ? fmtDuration(r.durationMs) : ""}</td>
                         <td className="px-4 py-2.5 text-right">
                           <a href={`/?run=${r.id}`} className={btn("secondary", "sm")}>
                             Open
