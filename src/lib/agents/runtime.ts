@@ -4,7 +4,7 @@ import { cleanArgs, formatZodError, zodToToolSpec } from "../llm/schema";
 import type { ChatMessage, ModelRole } from "../llm/types";
 import type { RunEventBody } from "../orchestrator/events";
 import type { TelemetryStore } from "../telemetry/store";
-import { ToolInputError, type ToolDef } from "../tools/types";
+import { ToolInputError, type ToolDef, type ToolOutput } from "../tools/types";
 
 export type Emit = (event: RunEventBody) => void;
 
@@ -39,6 +39,20 @@ export interface AgentContext {
   emit: Emit;
   signal: AbortSignal;
   budget: Budget;
+  /** Run-wide cache of tool results, shared by every agent. */
+  cache?: Map<string, ToolOutput>;
+  onCacheHit?: () => void;
+}
+
+/** JSON with sorted keys, so argument order doesn't defeat the cache. */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (v && typeof v === "object")
+    return `{${Object.keys(v as Record<string, unknown>)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  return JSON.stringify(v) ?? "null";
 }
 
 export interface FinalSpec<S extends z.ZodType> {
@@ -127,20 +141,29 @@ export async function runAgent<S extends z.ZodType>(ctx: AgentContext, opts: Age
       let refs: string[] = [];
       let services: string[] = [];
       let ok = true;
+      let cached = false;
       if (!tool) {
         ok = false;
         content = { error: `Unknown tool ${call.name}. Available: ${opts.tools.map((t) => t.name).join(", ")}` };
         summary = `unknown tool ${call.name}`;
-      } else if (ctx.budget.toolsExhausted) {
-        ok = false;
-        content = { error: `Tool budget exhausted. Call ${opts.final.name} now.` };
-        summary = "tool budget exhausted";
       } else {
-        ctx.budget.toolCalls++;
         try {
           const args = tool.schema.safeParse(cleanArgs(call.args));
           if (!args.success) throw new ToolInputError(`Invalid arguments: ${formatZodError(args.error)}`);
-          const out = tool.run(args.data, ctx.store);
+          // Tools are pure functions of the telemetry, so identical calls (often
+          // from different agents) are answered once per run.
+          const key = `${tool.name}:${stableJson(args.data)}`;
+          let out = ctx.cache?.get(key);
+          if (out) {
+            cached = true;
+            ctx.onCacheHit?.();
+          } else if (ctx.budget.toolsExhausted) {
+            throw new ToolInputError(`Tool budget exhausted. Call ${opts.final.name} now.`);
+          } else {
+            ctx.budget.toolCalls++;
+            out = tool.run(args.data, ctx.store);
+            ctx.cache?.set(key, out);
+          }
           content = out.content;
           summary = out.summary;
           refs = out.refs;
@@ -163,6 +186,7 @@ export async function runAgent<S extends z.ZodType>(ctx: AgentContext, opts: Age
         services,
         output: content,
         durationMs: Date.now() - started,
+        ...(cached ? { cached } : {}),
       });
       results.push({ callId: call.id, name: call.name, content });
     }

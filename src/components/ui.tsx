@@ -12,6 +12,7 @@ export const ROLE_META: Record<AgentRole, { label: string; color: string; blurb:
   changes: { label: "Change analyst", color: "#f2a600", blurb: "Deploys, flags, config and secret rotations", tier: "fast" },
   skeptic: { label: "Skeptic", color: "#ee7fac", blurb: "Tries to falsify the leading theory", tier: "smart" },
   scribe: { label: "Scribe", color: "#57544d", blurb: "Writes the postmortem", tier: "smart" },
+  responder: { label: "Responder", color: "#008a17", blurb: "Proposes fixes and tests them in a digital twin", tier: "smart" },
 };
 
 export const ROLES = Object.keys(ROLE_META) as AgentRole[];

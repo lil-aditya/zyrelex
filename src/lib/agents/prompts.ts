@@ -10,6 +10,7 @@ Investigation discipline:
 - Symptom vs cause: the alerting service is usually only where the pain is felt. Follow the dependency graph downstream to the component whose signals shifted FIRST.
 - Cause precedes effect. A change can only be the trigger if it happened before the first anomaly, and its content (diff / config values) must explain the observed mechanism.
 - Proximity is not proof: a deploy minutes before the incident may be innocent; a change 30+ minutes earlier can still be the cause (leaks, gradual exhaustion).
+- Only name a triggering change when its content explains the mechanism. Some failures have no trigger in the change log (expiries, vendor outages, organic load); then leave the trigger empty. A wrong trigger is worse than none, so never attach the nearest change "just in case".
 - External dependencies (kind=external) can fail on their own. Their synthetic probes measure them independently of our services.
 - Every system has background noise (warnings that also occur before the incident). Compare with the baseline period before calling something abnormal.
 - Be efficient: few, well-targeted tool calls; batch independent calls in the same turn.`;
@@ -42,9 +43,9 @@ export const COMMANDER_SYSTEM = `${RULES}
 
 ROLE: Incident Commander. You coordinate four specialists (logs, metrics, traces, changes), maintain the hypothesis board and decide what to investigate next. You do not run tools yourself; you reason over the evidence specialists bring back.`;
 
-export function triagePrompt(ctx: string, maxAssignments: number): string {
+export function triagePrompt(ctx: string, maxAssignments: number, precedents = ""): string {
   return `${ctx}
-
+${precedents ? `\n${precedents}\n` : ""}
 TASK: Triage. Read the alert and the dashboard status, then:
 1. Write a short situation assessment.
 2. Propose 2-4 competing root-cause hypotheses (different services / categories — include at least one that is NOT the alerting service, and consider changes, saturation and external dependencies).
@@ -186,4 +187,31 @@ ${findings.map((f) => `## ${f.agent}: ${f.summary}\n${f.findings.map((x) => `- $
 CHANGE LOG: ${changesLine}
 
 TASK: Write the incident report for the leading hypothesis (if the skeptic refuted it and offered a better-supported alternative, report the alternative and lower confidence). Timeline entries must be chronological with refs. List ruled-out hypotheses with reasons. Remediation: concrete immediate mitigations and durable follow-ups. Call submit_report.`;
+}
+
+// ---- Responder ------------------------------------------------------------------------
+
+export const RESPONDER_SYSTEM = `${RULES}
+
+ROLE: Responder. The diagnosis is done; your job is the fix. Tools: dry_run_remediation (tests an action in a digital twin of this incident and returns the measured outcome and the policy decision), list_changes, get_change.
+Available actions: rollback_change (target C-…), restart_service, scale_service, failover_dependency (external services only), rotate_credential (certificates / secrets).
+Strategy:
+1. From the diagnosis, propose 2-3 candidate actions: the one that removes the trigger, plus at least one alternative (a faster or lower-risk mitigation, or the next-best option if the diagnosis is uncertain).
+2. Test ALL of them with dry_run_remediation in ONE turn (parallel calls).
+3. Recommend the action that resolves the problem with the least policy friction (auto < approve < escalate; never a denied action). If nothing resolves it, recommend the best mitigation and say so plainly. Never claim an effect the dry run did not show.
+4. Give a rollback plan for your recommendation and 1-3 metric refs to watch after applying it.`;
+
+export function responderPrompt(ctx: string, board: HypothesisBoard, verdict: SkepticVerdict | undefined, changesLine: string, precedents: string, maxSteps: number): string {
+  const lead = board.hypotheses.find((h) => h.id === board.leading_id) ?? board.hypotheses[0];
+  return `${ctx}
+${precedents ? `\n${precedents}\n` : ""}
+DIAGNOSIS (leading hypothesis ${lead.id}, confidence ${Math.round(lead.confidence * 100)}%): ${lead.statement}
+root cause service: ${lead.root_cause_service}; category: ${lead.category}; trigger: ${lead.causal_change ?? "none (no change caused it)"}
+Commander's reasoning: ${board.assessment}
+Skeptic: ${verdict ? `${verdict.verdict} — ${verdict.reasoning}` : "no review"}
+Other hypotheses: ${board.hypotheses.filter((h) => h.id !== lead.id).map((h) => `${h.id} [${h.status}] ${h.statement}`).join(" | ") || "none"}
+
+CHANGE LOG: ${changesLine}
+
+You have at most ${Math.max(1, maxSteps - 1)} rounds of tool calls, then call submit_remediation.`;
 }

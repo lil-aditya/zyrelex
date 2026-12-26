@@ -1,4 +1,5 @@
 import type { Finding, HypothesisBoard, IncidentReport } from "../agents/schemas";
+import { dryRun } from "../remediation/twin";
 import { METRIC_META } from "../sim/topology";
 import { baselineLength, detectShift } from "../telemetry/analysis";
 import { TelemetryStore, type EvidenceItem } from "../telemetry/store";
@@ -90,7 +91,23 @@ export function verifyReport(store: TelemetryStore, report: IncidentReport): Ver
     groundedness: claims.length ? Math.round((grounded / claims.length) * 100) / 100 : 0,
     causality,
     rootCauseServiceKnown: store.services.has(report.root_cause.service),
+    ...(counterfactualCheck(store, report) ?? {}),
   };
+}
+
+/**
+ * Interventional check (digital twin only): if the claimed trigger really
+ * caused the incident, reverting it should change the outcome. Shown next to
+ * the other checks; it never edits the report or feeds the grade.
+ */
+function counterfactualCheck(store: TelemetryStore, report: IncidentReport): Pick<Verification, "counterfactual"> | null {
+  const claimed = report.root_cause.causal_change ? TelemetryStore.normalizeRef(report.root_cause.causal_change) : null;
+  if (!claimed || !store.change(claimed)) return null;
+  const r = dryRun(store, { type: "rollback_change", target: claimed });
+  if (!r.twin) return null;
+  if (r.outcome === "resolved" || r.outcome === "temporary" || r.outcome === "mitigated")
+    return { counterfactual: { status: "consistent", detail: `Reverting ${claimed} in the twin ${r.outcome === "resolved" ? "resolves" : "reduces"} the incident, as a real trigger should.` } };
+  return { counterfactual: { status: "inconsistent", detail: `Reverting ${claimed} in the twin changes nothing, so it is unlikely to be the trigger.` } };
 }
 
 /** Resolve every valid ref the UI may need to show (report + board). */

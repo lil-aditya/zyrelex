@@ -1,4 +1,6 @@
-import type { HypothesisBoard, IncidentReport, SkepticVerdict } from "../agents/schemas";
+import type { HypothesisBoard, IncidentReport, RemediationPlan, SkepticVerdict } from "../agents/schemas";
+import type { MemoryMatch } from "../memory/cases";
+import type { DryRunResult } from "../remediation/twin";
 import type { Severity } from "../sim/types";
 import type { EvidenceItem } from "../telemetry/store";
 import type { ServiceHealth } from "../tools/telemetry-tools";
@@ -10,7 +12,7 @@ import type { ServiceHealth } from "../tools/telemetry-tools";
  */
 
 export type Phase = "triage" | "investigate" | "synthesize" | "challenge" | "report";
-export type AgentRole = "commander" | "logs" | "metrics" | "traces" | "changes" | "skeptic" | "scribe";
+export type AgentRole = "commander" | "logs" | "metrics" | "traces" | "changes" | "skeptic" | "scribe" | "responder";
 export type RunMode = "standard" | "lean";
 
 export interface AlertView {
@@ -30,7 +32,23 @@ export interface RunStats {
   outputTokens: number;
   retries: number;
   failovers: number;
+  /** Identical tool calls answered from the shared run cache (optional: older recordings lack it). */
+  cacheHits?: number;
   models: Record<string, number>;
+}
+
+export interface RemediationView {
+  plan: RemediationPlan;
+  /** Deterministic dry run of every candidate, in the plan's order. */
+  results: DryRunResult[];
+  /** 0-based index the Responder recommended. */
+  recommended: number;
+  /** 0-based index of the best verified option (outcome first, then least policy friction). */
+  best: number;
+  /** True when a digital twin was available to test the actions. */
+  twin: boolean;
+  /** Plan built by code because the Responder agent failed. */
+  degraded: boolean;
 }
 
 export interface Verification {
@@ -40,6 +58,8 @@ export interface Verification {
   groundedness: number;
   causality: { status: "ok" | "violation" | "n/a"; detail: string };
   rootCauseServiceKnown: boolean;
+  /** Digital twin: does reverting the claimed trigger change the outcome? */
+  counterfactual?: { status: "consistent" | "inconsistent"; detail: string };
 }
 
 export type RunSource =
@@ -72,10 +92,14 @@ type Body =
       services: string[];
       output: unknown;
       durationMs: number;
+      cached?: boolean;
     }
   | { type: "agent.finished"; agentId: string; role: AgentRole; status: "done" | "failed"; summary: string; output?: unknown; error?: string }
   | { type: "hypotheses"; round: number; source: "triage" | "synthesis"; board: HypothesisBoard }
   | { type: "verdict"; round: number; hypothesisId: string; verdict: SkepticVerdict }
+  | { type: "memory.recalled"; searched: number; matches: MemoryMatch[] }
+  | { type: "memory.stored"; caseId: string; total: number }
+  | ({ type: "remediation" } & RemediationView)
   | { type: "llm.retry"; agentId: string; provider: string; model: string; attempt: number; kind: string; delayMs: number; message: string }
   | { type: "llm.failover"; agentId: string; from: string; to: string; reason: string }
   | { type: "stats"; stats: RunStats }
@@ -95,5 +119,5 @@ export type RunEventBody = Body;
 export type RunEventType = RunEvent["type"];
 
 export function emptyStats(): RunStats {
-  return { llmCalls: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, retries: 0, failovers: 0, models: {} };
+  return { llmCalls: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, retries: 0, failovers: 0, cacheHits: 0, models: {} };
 }

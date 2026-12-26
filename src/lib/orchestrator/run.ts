@@ -3,6 +3,8 @@ import {
   COMMANDER_SYSTEM,
   contextBlock,
   followUpPrompt,
+  RESPONDER_SYSTEM,
+  responderPrompt,
   SCRIBE_SYSTEM,
   scribePrompt,
   skepticPrompt,
@@ -17,18 +19,26 @@ import {
   FollowUpPlan,
   HypothesisBoard,
   IncidentReport,
+  RemediationPlan,
   SkepticVerdict,
   TriagePlan,
   type Finding,
   type SpecialistRole,
 } from "../agents/schemas";
+import { buildCase, precedentsBlock, recall, type MemoryMatch, type MemoryPort } from "../memory/cases";
+import { fingerprint } from "../memory/fingerprint";
+import { OUTCOME_RANK } from "../remediation/measure";
+import { DECISION_RANK } from "../remediation/policy";
+import { dryRun, type DryRunResult } from "../remediation/twin";
+import { dryRunRemediation } from "../tools/remediation-tools";
+import type { ToolOutput } from "../tools/types";
 import type { LLMClient, LLMHooks } from "../llm/client";
 import { isAbortError } from "../llm/types";
 import type { TelemetryBundle } from "../sim/types";
 import { TelemetryStore } from "../telemetry/store";
 import { getChange, getTrace, healthSnapshot, listChanges, queryMetric, scanAnomalies, searchLogs, searchTraces, ALL_TOOLS } from "../tools/telemetry-tools";
 import type { ToolDef } from "../tools/types";
-import { emptyStats, type AgentRole, type RunEvent, type RunEventBody, type RunMode, type RunSource } from "./events";
+import { emptyStats, type AgentRole, type RemediationView, type RunEvent, type RunEventBody, type RunMode, type RunSource } from "./events";
 import { reportToMarkdown } from "./markdown";
 import { annotateFindings, evidenceIndex, symptomOnset, verifyReport } from "./verify";
 
@@ -40,8 +50,8 @@ const TOOLSETS: Record<SpecialistRole, ToolDef[]> = {
 };
 
 const MODE = {
-  standard: { specialistSteps: 4, skepticSteps: 4, rounds: 2, maxAssignments: 4, maxLlmCalls: 44, maxToolCalls: 70 },
-  lean: { specialistSteps: 3, skepticSteps: 3, rounds: 1, maxAssignments: 3, maxLlmCalls: 26, maxToolCalls: 36 },
+  standard: { specialistSteps: 4, skepticSteps: 4, responderSteps: 3, rounds: 2, maxAssignments: 4, maxLlmCalls: 50, maxToolCalls: 80 },
+  lean: { specialistSteps: 3, skepticSteps: 3, responderSteps: 2, rounds: 1, maxAssignments: 3, maxLlmCalls: 30, maxToolCalls: 44 },
 } as const;
 
 export interface RunInput {
@@ -54,6 +64,8 @@ export interface RunInput {
   signal: AbortSignal;
   /** Wall-clock budget for the whole run (platform timeout minus margin). */
   maxDurationMs: number;
+  /** Incident memory (recall before triage, store after a verified report). Omit to run without memory. */
+  memory?: MemoryPort;
 }
 
 interface SpecialistResult {
@@ -127,7 +139,19 @@ export async function runInvestigation(input: RunInput): Promise<"completed" | "
     models: llm.describe(),
   });
 
-  const ctx: AgentContext = { llm, store, emit, signal: input.signal, budget };
+  const cache = new Map<string, ToolOutput>();
+  const ctx: AgentContext = {
+    llm,
+    store,
+    emit,
+    signal: input.signal,
+    budget,
+    cache,
+    onCacheHit: () => {
+      stats.cacheHits = (stats.cacheHits ?? 0) + 1;
+      pushStats();
+    },
+  };
   const ctxText = contextBlock(store, health);
   let toolsUsed = 0;
   const countTools = () => (toolsUsed = budget.toolCalls);
@@ -138,6 +162,21 @@ export async function runInvestigation(input: RunInput): Promise<"completed" | "
   try {
     if (!llm.configured) throw new Error("No LLM provider is configured on the server. Add GEMINI_API_KEY, or paste your own Gemini key in Settings.");
 
+    // ---- 0. Recall similar past incidents (deterministic) ---------------------------
+    let precedents: MemoryMatch[] = [];
+    let searched = 0;
+    if (input.memory) {
+      try {
+        const cases = await input.memory.list();
+        searched = cases.length;
+        precedents = recall(cases, fingerprint(store), input.source.kind === "scenario" ? { scenarioId: input.source.scenarioId, seed: input.source.seed } : undefined);
+      } catch {
+        precedents = [];
+      }
+      emit({ type: "memory.recalled", searched, matches: precedents });
+    }
+    const precedentText = precedentsBlock(precedents);
+
     // ---- 1. Triage --------------------------------------------------------------
     emit({ type: "phase", phase: "triage", round: 1, label: "Commander triages the alert" });
     agentStart("commander", "commander", "Triage the alert, form hypotheses, dispatch specialists", 1);
@@ -147,7 +186,7 @@ export async function runInvestigation(input: RunInput): Promise<"completed" | "
         agentId: "commander",
         model: "smart",
         system: COMMANDER_SYSTEM,
-        prompt: triagePrompt(ctxText, cfg.maxAssignments),
+        prompt: triagePrompt(ctxText, cfg.maxAssignments, precedentText),
         tools: [],
         final: { name: "submit_triage", description: "Submit the triage plan: situation, hypotheses and specialist assignments.", schema: TriagePlan },
         maxSteps: 1,
@@ -256,7 +295,7 @@ export async function runInvestigation(input: RunInput): Promise<"completed" | "
         break;
       }
 
-      if (budget.shouldWrapUp(60_000, 3)) break;
+      if (budget.shouldWrapUp(70_000, 7)) break;
       emit({ type: "phase", phase: "challenge", round, label: "Skeptic tries to falsify the leading hypothesis" });
       const skId = round === 1 ? "skeptic" : `skeptic-r${round}`;
       agentStart(skId, "skeptic", `Falsify ${board.leading_id}`, round);
@@ -280,7 +319,7 @@ export async function runInvestigation(input: RunInput): Promise<"completed" | "
         countTools();
       }
 
-      if (verdict.verdict === "confirmed" || round === cfg.rounds || budget.shouldWrapUp(110_000, 12)) break;
+      if (verdict.verdict === "confirmed" || round === cfg.rounds || budget.shouldWrapUp(110_000, 16)) break;
 
       // Follow-up round driven by the skeptic's objections.
       const fuId = `commander-followup-r${round + 1}`;
@@ -306,44 +345,86 @@ export async function runInvestigation(input: RunInput): Promise<"completed" | "
     }
     if (!board) throw new Error("No hypothesis board was produced");
 
-    // ---- 5. Report ----------------------------------------------------------------
-    emit({ type: "phase", phase: "report", round: 1, label: "Scribe writes the incident report" });
-    agentStart("scribe", "scribe", "Write the incident report and postmortem draft", 1);
-    let report: IncidentReport;
+    // ---- 5. Report + remediation (in parallel) ------------------------------------
+    emit({ type: "phase", phase: "report", round: 1, label: "Scribe writes the report · Responder tests fixes in the digital twin" });
+    const finalBoard = board;
+    const changesLine = store.changes.map((c) => `${c.id} ${c.kind} ${c.service} ${store.fmt(c.ts)} "${c.summary}"`).join("; ");
     let degraded = false;
-    try {
-      report = await runAgent(ctx, {
-        agentId: "scribe",
-        model: "smart",
-        system: SCRIBE_SYSTEM,
-        prompt: scribePrompt(
-          ctxText,
-          board,
-          verdict,
-          allResults.filter((r) => r.report).map((r) => ({ agent: r.agent, summary: r.report!.summary, findings: r.report!.findings })),
-          store.changes.map((c) => `${c.id} ${c.kind} ${c.service} ${store.fmt(c.ts)} "${c.summary}"`).join("; "),
-        ),
-        tools: [],
-        final: { name: "submit_report", description: "Submit the incident report.", schema: IncidentReport },
-        maxSteps: 1,
-      });
-      emit({ type: "agent.finished", agentId: "scribe", role: "scribe", status: "done", summary: report.summary, output: report });
-    } catch (e) {
-      if (isAbortError(e)) throw e;
-      degraded = true;
-      report = fallbackReport(store, board, verdict, allResults.flatMap((r) => r.report?.findings ?? []));
-      emit({ type: "agent.finished", agentId: "scribe", role: "scribe", status: "failed", summary: "Scribe failed — deterministic report generated from the hypothesis board.", error: errMsg(e) });
-    }
+
+    const writeReport = async (): Promise<IncidentReport> => {
+      agentStart("scribe", "scribe", "Write the incident report and postmortem draft", 1);
+      try {
+        const report = await runAgent(ctx, {
+          agentId: "scribe",
+          model: "smart",
+          system: SCRIBE_SYSTEM,
+          prompt: scribePrompt(
+            ctxText,
+            finalBoard,
+            verdict,
+            allResults.filter((r) => r.report).map((r) => ({ agent: r.agent, summary: r.report!.summary, findings: r.report!.findings })),
+            changesLine,
+          ),
+          tools: [],
+          final: { name: "submit_report", description: "Submit the incident report.", schema: IncidentReport },
+          maxSteps: 1,
+        });
+        emit({ type: "agent.finished", agentId: "scribe", role: "scribe", status: "done", summary: report.summary, output: report });
+        return report;
+      } catch (e) {
+        if (isAbortError(e)) throw e;
+        degraded = true;
+        emit({ type: "agent.finished", agentId: "scribe", role: "scribe", status: "failed", summary: "Scribe failed — deterministic report generated from the hypothesis board.", error: errMsg(e) });
+        return fallbackReport(store, finalBoard, verdict, allResults.flatMap((r) => r.report?.findings ?? []));
+      }
+    };
+
+    const planRemediation = async (): Promise<RemediationView> => {
+      agentStart("responder", "responder", "Propose fixes and test them in the digital twin", 1);
+      try {
+        const plan = await runAgent(ctx, {
+          agentId: "responder",
+          model: "smart",
+          system: RESPONDER_SYSTEM,
+          prompt: responderPrompt(ctxText, finalBoard, verdict, changesLine, precedentText, cfg.responderSteps),
+          tools: [dryRunRemediation, listChanges, getChange],
+          final: { name: "submit_remediation", description: "Submit the remediation plan.", schema: RemediationPlan },
+          maxSteps: cfg.responderSteps,
+        });
+        emit({ type: "agent.finished", agentId: "responder", role: "responder", status: "done", summary: plan.summary, output: plan });
+        return verifyPlan(store, plan, false);
+      } catch (e) {
+        if (isAbortError(e)) throw e;
+        emit({ type: "agent.finished", agentId: "responder", role: "responder", status: "failed", summary: "Responder failed — candidate fixes generated from the leading hypothesis and tested by code.", error: errMsg(e) });
+        return verifyPlan(store, fallbackPlan(store, finalBoard), true);
+      } finally {
+        countTools();
+      }
+    };
+
+    const [report, remediation] = await Promise.all([writeReport(), planRemediation()]);
+    emit({ type: "remediation", ...remediation });
 
     const verification = verifyReport(store, report);
     emit({
       type: "report",
       report,
-      markdown: reportToMarkdown(report, alert, verification, Date.now()),
+      markdown: reportToMarkdown(report, alert, verification, Date.now(), remediation),
       verification,
       evidence: evidenceIndex(store, report, board),
       degraded,
     });
+
+    if (input.memory) {
+      try {
+        const best = remediation.results[remediation.best];
+        const c = buildCase(store, input.runId, report, verification, best && best.outcome !== "invalid" ? best : undefined);
+        await input.memory.add(c);
+        emit({ type: "memory.stored", caseId: c.id, total: searched + 1 });
+      } catch {
+        /* memory is best-effort */
+      }
+    }
     pushStats(true);
     const status = degraded ? "degraded" : "completed";
     emit({ type: "run.completed", status, durationMs: Date.now() - started, stats: { ...stats, toolCalls: Math.max(toolsUsed, budget.toolCalls) } });
@@ -353,6 +434,48 @@ export async function runInvestigation(input: RunInput): Promise<"completed" | "
     emit({ type: "run.failed", error: isAbortError(e) ? "Run cancelled" : errMsg(e), stats });
     return "failed";
   }
+}
+
+const OUTCOME_ORDER = (r: DryRunResult) => (r.outcome === "invalid" ? 9 : r.outcome === "unavailable" ? 8 : OUTCOME_RANK[r.outcome]);
+
+/** Index of the best verified option: measured outcome first, then least policy friction; denied actions last. */
+export function pickBest(results: DryRunResult[]): number {
+  let best = 0;
+  const key = (r: DryRunResult) => (r.policy.decision === "deny" ? 100 : 0) + OUTCOME_ORDER(r) * 10 + DECISION_RANK[r.policy.decision];
+  results.forEach((r, i) => {
+    if (key(r) < key(results[best])) best = i;
+  });
+  return best;
+}
+
+/** Re-run every candidate deterministically: the UI shows what the twin measured, not what the agent said. */
+function verifyPlan(store: TelemetryStore, plan: RemediationPlan, degraded: boolean): RemediationView {
+  const results = plan.candidates.map((c) => dryRun(store, { type: c.type, target: c.target }));
+  const best = pickBest(results);
+  const recommended = degraded ? best : Math.max(0, Math.min(results.length - 1, plan.recommended - 1));
+  return { plan: degraded ? { ...plan, recommended: best + 1 } : plan, results, recommended, best, twin: results.some((r) => r.twin), degraded };
+}
+
+/** Candidate fixes derived from the leading hypothesis when the Responder agent is unavailable. */
+function fallbackPlan(store: TelemetryStore, board: HypothesisBoard): RemediationPlan {
+  const lead = board.hypotheses.find((h) => h.id === board.leading_id) ?? board.hypotheses[0];
+  const svc = store.services.get(lead.root_cause_service.trim().toLowerCase());
+  const why = "Derived from the leading hypothesis (Responder agent unavailable).";
+  const candidates: RemediationPlan["candidates"] = [];
+  if (lead.causal_change && store.change(lead.causal_change)) candidates.push({ type: "rollback_change", target: lead.causal_change, rationale: why, expected_effect: "Removes the trigger", risk: "low" });
+  if (svc?.kind === "external") candidates.push({ type: "failover_dependency", target: svc.id, rationale: why, expected_effect: "Routes around the failing provider", risk: "medium" });
+  else if (svc && (svc.kind === "service" || svc.kind === "gateway")) {
+    candidates.push({ type: "restart_service", target: svc.id, rationale: why, expected_effect: "Clears bad in-process state", risk: "low" });
+    candidates.push({ type: "scale_service", target: svc.id, rationale: why, expected_effect: "Adds capacity", risk: "low" });
+  }
+  if (!candidates.length) candidates.push({ type: "restart_service", target: store.bundle.alert.service, rationale: why, expected_effect: "Clears bad in-process state", risk: "low" });
+  return {
+    summary: "Candidate fixes generated by code from the leading hypothesis and tested in the digital twin.",
+    candidates: candidates.slice(0, 3),
+    recommended: 1,
+    rollback_plan: "Revert the action through the same deployment tooling and re-check the alert metric.",
+    watch: [`M:${store.bundle.alert.service}/${store.bundle.alert.metric ?? "error_rate"}`],
+  };
 }
 
 function errMsg(e: unknown): string {

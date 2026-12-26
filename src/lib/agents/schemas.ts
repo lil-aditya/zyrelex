@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ROOT_CAUSE_CATEGORIES } from "../sim/types";
+import { ACTION_TYPES, ROOT_CAUSE_CATEGORIES } from "../sim/types";
 
 /**
  * Structured outputs for every agent. Agents return these by calling a
@@ -157,3 +157,25 @@ export const IncidentReport = z.object({
   }),
 });
 export type IncidentReport = z.infer<typeof IncidentReport>;
+
+// ---- Responder -------------------------------------------------------------------------
+
+export const RemediationPlan = z.object({
+  summary: z.string().describe("1-2 sentences: what to do now and why."),
+  candidates: z
+    .array(
+      z.object({
+        type: z.enum(ACTION_TYPES),
+        target: z.string().describe("C-… change id for rollback_change; otherwise a service id."),
+        rationale: z.string().describe("Why this action addresses the diagnosed mechanism."),
+        expected_effect: z.string(),
+        risk: z.enum(["low", "medium", "high"]),
+      }),
+    )
+    .min(1)
+    .max(4),
+  recommended: z.number().int().min(1).describe("1-based index into candidates of the action to take first."),
+  rollback_plan: z.string().describe("How to undo the recommended action if it misbehaves."),
+  watch: z.array(z.string()).max(4).describe("Metric refs (M:service/metric) to watch after applying it."),
+});
+export type RemediationPlan = z.infer<typeof RemediationPlan>;

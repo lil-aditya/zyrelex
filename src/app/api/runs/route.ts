@@ -3,6 +3,7 @@ import { z } from "zod";
 import { buildLLMClient, serverLLMConfigured } from "@/lib/llm/config";
 import type { RunEvent, RunSource } from "@/lib/orchestrator/events";
 import { runInvestigation } from "@/lib/orchestrator/run";
+import { serverMemory } from "@/lib/server/memory";
 import { checkRateLimit, getRunStore } from "@/lib/server/run-store";
 import { getScenario, runScenario } from "@/lib/sim/scenarios";
 import type { TelemetryBundle } from "@/lib/sim/types";
@@ -17,6 +18,7 @@ const Body = z
     upload: z.unknown().optional(),
     rawLogs: z.object({ text: z.string().min(1).max(2_000_000), alertTitle: z.string().min(3).max(300), alertService: z.string().max(80).optional() }).optional(),
     mode: z.enum(["standard", "lean"]).default("standard"),
+    memory: z.boolean().default(true),
     apiKey: z.string().min(20).max(200).optional(),
   })
   .refine((b) => Boolean(b.scenarioId) || b.upload !== undefined || Boolean(b.rawLogs), { message: "Provide scenarioId, upload or rawLogs" });
@@ -102,6 +104,7 @@ export async function POST(req: Request) {
           signal: abort.signal,
           maxDurationMs,
           makeLLM: (hooks, deadline) => buildLLMClient({ byokKey: parsed.apiKey }, { hooks, deadline }),
+          ...(parsed.memory ? { memory: serverMemory() } : {}),
           emit: (event) => {
             events.push(event);
             send(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`);
