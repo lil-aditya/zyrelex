@@ -1,3 +1,4 @@
+import type { IncidentCase } from "../memory/cases";
 import type { RunEvent } from "../orchestrator/events";
 
 /**
@@ -27,6 +28,9 @@ export interface RunStore {
   get(id: string): Promise<StoredRun | null>;
   list(limit: number): Promise<StoredRunMeta[]>;
   incr(key: string, ttlSeconds: number): Promise<number>;
+  /** Incident memory, newest first. */
+  addCase(c: IncidentCase): Promise<void>;
+  listCases(limit: number): Promise<IncidentCase[]>;
 }
 
 function stripEvents(run: StoredRun): StoredRunMeta {
@@ -39,6 +43,14 @@ class MemoryRunStore implements RunStore {
   readonly kind = "memory";
   private runs = new Map<string, StoredRun>();
   private counters = new Map<string, { n: number; exp: number }>();
+  private cases: IncidentCase[] = [];
+
+  async addCase(c: IncidentCase) {
+    this.cases = [c, ...this.cases.filter((x) => x.id !== c.id)].slice(0, 300);
+  }
+  async listCases(limit: number) {
+    return this.cases.slice(0, limit);
+  }
 
   async save(run: StoredRun) {
     this.runs.delete(run.id);
@@ -104,6 +116,14 @@ class UpstashRunStore implements RunStore {
     if (!ids.length) return [];
     const metas = await this.cmd<Array<string | null>>("MGET", ...ids.map((i) => `runmeta:${i}`));
     return metas.filter((m): m is string => Boolean(m)).map((m) => JSON.parse(m) as StoredRunMeta);
+  }
+  async addCase(c: IncidentCase) {
+    await this.cmd("LPUSH", "memory:cases", JSON.stringify(c));
+    await this.cmd("LTRIM", "memory:cases", 0, 299);
+  }
+  async listCases(limit: number) {
+    const raw = await this.cmd<string[]>("LRANGE", "memory:cases", 0, limit - 1);
+    return raw.map((r) => JSON.parse(r) as IncidentCase);
   }
   async incr(key: string, ttlSeconds: number) {
     const n = await this.cmd<number>("INCR", key);
