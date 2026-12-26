@@ -22,7 +22,8 @@ export function gradeReport(report: IncidentReport, verification: Verification, 
   const service = truth.rootCauseServices.includes(report.root_cause.service.trim().toLowerCase());
   const category = truth.acceptableCategories.includes(report.root_cause.category);
   const claimed = report.root_cause.causal_change ? TelemetryStore.normalizeRef(report.root_cause.causal_change) : null;
-  const causalChange = truth.causalChangeId === null ? claimed === null || !store.change(claimed) : claimed === truth.causalChangeId;
+  const causalChange =
+    truth.causalChangeId === null ? claimed === null || !store.change(claimed) : claimed === truth.causalChangeId || Boolean(claimed && truth.acceptableChangeIds?.includes(claimed));
 
   const cited = new Set(
     [

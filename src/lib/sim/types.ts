@@ -137,7 +137,26 @@ export interface GroundTruth {
   rootCauseServices: string[];
   acceptableCategories: RootCauseCategory[];
   causalChangeId: string | null;
+  /** Other change ids that are an acceptable answer for the trigger (e.g. proximate vs. latent cause). */
+  acceptableChangeIds?: string[];
   incidentStart: number;
   summary: string;
   keyEvidence: EvidenceMatcher[];
+}
+
+/**
+ * Remediation actions the Responder agent can propose. They are executed only
+ * against the digital twin (the simulator) — never against a real system.
+ *   rollback_change      target = change id (C-…): revert a deploy, config, flag or secret rotation
+ *   restart_service      target = service id: rolling restart of its pods
+ *   scale_service        target = service id: double replicas / raise the autoscaler ceiling
+ *   failover_dependency  target = external service id: route traffic to the standby provider
+ *   rotate_credential    target = service id: issue and roll out a fresh certificate / secret
+ */
+export const ACTION_TYPES = ["rollback_change", "restart_service", "scale_service", "failover_dependency", "rotate_credential"] as const;
+export type ActionType = (typeof ACTION_TYPES)[number];
+
+export interface RemediationAction {
+  type: ActionType;
+  target: string;
 }

@@ -10,6 +10,7 @@ import type {
   LogEntry,
   LogLevel,
   MetricSeries,
+  RemediationAction,
   Severity,
   Span,
   TelemetryBundle,
@@ -19,6 +20,8 @@ import type {
 export const WINDOW_MINUTES = 90;
 export const STEP_MS = 60_000;
 export const BASELINE_MINUTES = 20;
+/** Twin dry-runs apply the action this many minutes after the alert fires. */
+export const TWIN_DELAY_MINUTES = 5;
 const MAX_LOGS_PER_EMITTER_MINUTE = 25;
 
 export type LogFactory = (rng: Rng, minute: number) => string;
@@ -142,11 +145,33 @@ export interface ScenarioContext {
   person(): string;
 }
 
+/**
+ * How the simulated world responds to a remediation action. This is the
+ * scenario's causal model, used by the digital twin: an action with no
+ * matching remedy changes nothing, exactly as reverting an innocent change
+ * would in a real system.
+ */
+export interface Remedy {
+  action: RemediationAction;
+  /** Fraction of the fault removed once the recovery completes (default 1). */
+  strength?: number;
+  /** Minutes from the action until the effect is complete (pods rolling, caches warming). */
+  recoveryMinutes: number;
+  /** What the action physically does in this world (shown in the twin result). */
+  note: string;
+  /** Custom post-action dynamics instead of the default blend toward the healthy world. */
+  apply?: (world: World, healthy: World, fromMinute: number) => void;
+  /** Services the action cannot heal (e.g. a third-party provider that stays down after failover). */
+  keep?: string[];
+}
+
 export interface ScenarioPlan {
   alert: { minute: number; title: string; severity: Severity; service: string; metric?: string; description: string };
   truth: Omit<GroundTruth, "incidentStart">;
   /** Extra child spans to append under (service, operation) at a minute. */
   extraSpans?: (minute: number, service: string, operation: string, rng: Rng) => SpanExtra[];
+  /** Actions that change the outcome in this world; anything else has no effect. */
+  remedies?: Remedy[];
 }
 
 export interface ScenarioDef {
@@ -171,12 +196,42 @@ interface PendingLog {
   errorLinked?: boolean;
 }
 
+export interface SimulateOptions {
+  /** Apply a remediation action TWIN_DELAY_MINUTES after the alert (digital-twin dry run). */
+  intervention?: { action: RemediationAction; delayMinutes?: number };
+  /** Skip traces and logs: the twin only measures metrics. */
+  metricsOnly?: boolean;
+}
+
 export interface SimulationResult {
   bundle: TelemetryBundle;
   truth: GroundTruth;
+  /** Present when an intervention was simulated. */
+  twin?: { action: RemediationAction; fixMinute: number; appliedAt: number; matched: { note: string; strength: number } | null };
 }
 
-export function simulate(def: ScenarioDef, seed: number): SimulationResult {
+export const sameAction = (a: RemediationAction, b: RemediationAction) =>
+  a.type === b.type && a.target.trim().toLowerCase() === b.target.trim().toLowerCase();
+
+/** Default recovery: every service drifts back toward the healthy world over `over` minutes. */
+export function blendRecovery(world: World, healthy: World, from: number, over: number, strength = 1, keep: string[] = []): void {
+  for (let m = Math.max(0, Math.floor(from)); m < world.minutes; m++) {
+    const r = strength * ramp(m - from, over);
+    if (r <= 0) continue;
+    for (const svc of SERVICES) {
+      if (keep.includes(svc.id)) continue;
+      const s = world.at(m, svc.id);
+      const h = healthy.at(m, svc.id);
+      for (const k of Object.keys(s.values)) if (h.values[k] !== undefined) s.values[k] = lerp(s.values[k], h.values[k], r);
+      s.latencyMul = lerp(s.latencyMul, h.latencyMul, r);
+      if (s.fault) s.fault = r >= 0.98 ? null : { ...s.fault, rate: s.fault.rate * (1 - r) };
+      const base = h.emitters.length;
+      s.emitters = [...s.emitters.slice(0, base), ...s.emitters.slice(base).map((e) => ({ ...e, rate: e.rate * (1 - r) })).filter((e) => e.rate > 0.02)];
+    }
+  }
+}
+
+export function simulate(def: ScenarioDef, seed: number, opts: SimulateOptions = {}): SimulationResult {
   const root = new Rng(hashString(`${def.id}:${seed}`));
   const day = seed % 7;
   const start = Date.UTC(2026, 10, 23 + day, 12 + (seed % 5), 0, 0);
@@ -263,9 +318,22 @@ export function simulate(def: ScenarioDef, seed: number): SimulationResult {
   const plan = def.setup(ctx);
   addBenignChanges(root.fork("benign"), ctx, def.quietServices ?? [], t0);
 
+  let twin: SimulationResult["twin"];
+  if (opts.intervention) {
+    const { action } = opts.intervention;
+    const fixMinute = plan.alert.minute + (opts.intervention.delayMinutes ?? TWIN_DELAY_MINUTES);
+    const remedy = plan.remedies?.find((r) => sameAction(r.action, action)) ?? null;
+    if (remedy) {
+      const healthy = new World(WINDOW_MINUTES);
+      if (remedy.apply) remedy.apply(world, healthy, fixMinute);
+      else blendRecovery(world, healthy, fixMinute, remedy.recoveryMinutes, remedy.strength ?? 1, remedy.keep);
+    }
+    twin = { action, fixMinute, appliedAt: ts(fixMinute), matched: remedy ? { note: remedy.note, strength: remedy.strength ?? 1 } : null };
+  }
+
   const metrics = buildMetrics(world, root.fork("metrics"));
-  const traces = buildTraces(world, root.fork("traces"), ts, plan);
-  const logs = buildLogs(world, root.fork("logs"), ts, pendingLogs, traces, podsAt);
+  const traces = opts.metricsOnly ? [] : buildTraces(world, root.fork("traces"), ts, plan);
+  const logs = opts.metricsOnly ? [] : buildLogs(world, root.fork("logs"), ts, pendingLogs, traces, podsAt);
   changes.sort((a, b) => a.ts - b.ts);
 
   const alert: Alert = {
@@ -297,6 +365,7 @@ export function simulate(def: ScenarioDef, seed: number): SimulationResult {
       changes,
     },
     truth: { ...plan.truth, incidentStart: ts(t0) },
+    ...(twin ? { twin } : {}),
   };
 }
 

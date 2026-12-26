@@ -1,4 +1,4 @@
-import { lerp, ramp, simulate, type ScenarioContext, type ScenarioDef, type SvcState } from "./engine";
+import { lerp, ramp, simulate, type ScenarioContext, type ScenarioDef, type SvcState, type World } from "./engine";
 import type { Rng } from "./rng";
 import { DB_POOL_MAX } from "./topology";
 
@@ -142,6 +142,13 @@ const checkoutTimeouts: ScenarioDef = {
         description:
           "web-gateway 5xx ratio for route POST /api/checkout is 31% (threshold 5%) for 3 consecutive minutes. Checkout p99 latency ~30 s. Customer-facing.",
       },
+      remedies: [
+        {
+          action: { type: "rollback_change", target: deploy.id },
+          recoveryMinutes: 4,
+          note: "payments-svc returns to v2.13.2: the per-SKU fraud_rules query loop is gone, the pool drains as pods roll.",
+        },
+      ],
       extraSpans: (minute, service, operation, r) => {
         if (service !== "payments-svc" || operation !== "charge" || minute < t0 - 1) return [];
         const q = world.at(minute, "payments-db").values.query_latency_ms;
@@ -284,6 +291,13 @@ const slowProductPages: ScenarioDef = {
         metric: "latency_p99_ms",
         description: "p99 latency for product detail pages is 5.1 s (SLO 800 ms) for 4 minutes. Conversion rate dropping.",
       },
+      remedies: [
+        {
+          action: { type: "rollback_change", target: flag.id },
+          recoveryMinutes: 6,
+          note: "Stock cache keys revert to stock:{sku}; the hit rate climbs back as the cache re-warms and catalog-db load falls.",
+        },
+      ],
       truth: {
         rootCauseServices: ["inventory-svc"],
         acceptableCategories: ["config_change"],
@@ -378,6 +392,18 @@ const paymentAuthFailures: ScenarioDef = {
         metric: "error_rate",
         description: "orders-svc 5xx ratio is 54% (threshold 5%). Checkout success rate near zero. Revenue impact.",
       },
+      remedies: [
+        {
+          action: { type: "restart_service", target: "payments-svc" },
+          recoveryMinutes: 2,
+          note: "Restarted pods read kv/payments/provider-api-key at start-up and pick up the valid version 15.",
+        },
+        {
+          action: { type: "rollback_change", target: rotation.id },
+          recoveryMinutes: 1,
+          note: "Version 14 of the provider key is re-enabled, so the key payments-svc still holds is accepted again.",
+        },
+      ],
       truth: {
         rootCauseServices: ["payments-svc"],
         acceptableCategories: ["secret_or_credential", "config_change"],
@@ -515,6 +541,40 @@ const ordersIntermittent503: ScenarioDef = {
         metric: "error_rate",
         description: "web-gateway 503 responses with upstream=orders-svc are spiking in bursts (peaks ~9% of all requests). Order history and checkout affected.",
       },
+      remedies: [
+        {
+          action: { type: "rollback_change", target: deploy.id },
+          recoveryMinutes: 3,
+          note: "orders-svc returns to v5.1.9 without the unbounded in-process cache; memory stays flat.",
+        },
+        {
+          action: { type: "restart_service", target: "orders-svc" },
+          recoveryMinutes: 1,
+          note: "Fresh pods start at 540 MiB, but v5.2.0 still leaks, so they climb back to the 2 GiB limit.",
+          // Restart resets memory; the leak is still there, so pods OOM again `refill` minutes later.
+          apply: (w, _healthy, from) => {
+            const restartAt = [from, from + 0.5, from + 1];
+            const again = restartAt.map((r) => [r + refill, r + 2 * refill]);
+            const mem = (i: number, m: number) => (m < restartAt[i] ? podMem(i, m) : lerp(BASE, LIMIT, Math.min(1, ((m - restartAt[i]) % refill) / refill)));
+            const burstAt = (m: number) => again.flat().some((d) => m >= Math.floor(d) && m < d + 1.5);
+            for (let m = Math.floor(from); m < w.minutes; m++) {
+              const s = w.at(m, "orders-svc");
+              const mems = [0, 1, 2].map((i) => mem(i, m + 0.5));
+              s.values.memory_mb = (mems[0] + mems[1] + mems[2]) / 3;
+              s.values.pod_restarts = again.flat().filter((d) => d >= m && d < m + 1).length;
+              const pressure = Math.max(...mems.map((x) => Math.max(0, (x - 1500) / (LIMIT - 1500))));
+              s.values.latency_p99_ms = lerp(420, 6000, pressure);
+              s.values.latency_p50_ms = lerp(85, 260, pressure * 0.6);
+              s.latencyMul = 1 + 6 * pressure;
+              const burst = burstAt(m);
+              s.values.error_rate = burst ? 0.31 : 0.002;
+              s.fault = burst ? { rate: 0.3, message: "upstream connect error: connection refused (no healthy upstream)", failFast: true } : null;
+              const g = w.at(m, "web-gateway");
+              g.values.error_rate = burst ? 0.085 : 0.003;
+            }
+          },
+        },
+      ],
       truth: {
         rootCauseServices: ["orders-svc"],
         acceptableCategories: ["code_regression", "resource_exhaustion"],
@@ -612,6 +672,15 @@ const checkoutProviderErrors: ScenarioDef = {
         metric: "error_rate",
         description: "POST /api/checkout 5xx ratio is 41% and p99 latency 11 s. payments team paged.",
       },
+      remedies: [
+        {
+          action: { type: "failover_dependency", target: "payment-provider" },
+          strength: 0.99,
+          recoveryMinutes: 2,
+          keep: ["payment-provider"],
+          note: "payments-svc routes new charges to the standby acquirer. The primary provider itself is still down; its probes stay red.",
+        },
+      ],
       truth: {
         rootCauseServices: ["payment-provider"],
         acceptableCategories: ["dependency_failure"],
@@ -628,12 +697,238 @@ const checkoutProviderErrors: ScenarioDef = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// 6. Flash sale triples traffic; a cost-saving change had capped autoscaling
+// ---------------------------------------------------------------------------
+const flashSaleCapacity: ScenarioDef = {
+  id: "flash-sale-capacity",
+  title: "Flash sale: product pages timing out",
+  teaser: "A flash sale went live and product pages are timing out. catalog-svc also shipped a release minutes ago.",
+  difficulty: "hard",
+  tags: ["capacity", "autoscaling ceiling", "latent config change"],
+  quietServices: ["catalog-svc", "web-gateway", "inventory-svc", "catalog-db"],
+  setup(ctx) {
+    const { world, t0, rng } = ctx;
+
+    // Latent cause: the autoscaler ceiling was lowered ~50 minutes earlier.
+    const hpa = ctx.change({
+      minute: t0 - 48 - rng.float(0, 4),
+      kind: "config",
+      service: "catalog-svc",
+      author: ctx.person(),
+      summary: "Lower catalog-svc autoscaling ceiling to cut idle cost (FINOPS-19)",
+      details: { key: "hpa.maxReplicas", old: "16", new: "6", target_cpu: "70%", ticket: "FINOPS-19" },
+    });
+    // The load trigger: a revenue campaign.
+    const promo = ctx.change({
+      minute: t0 - 1 + rng.float(0, 0.4),
+      kind: "feature_flag",
+      service: "web-gateway",
+      author: "growth-bot",
+      summary: "Launch 2-hour flash sale banner on all product pages",
+      details: { flag: "promo.flash_sale_dec", old: "off", new: "on (100%)", labels: "revenue, campaign", owner: "growth team", expected_traffic: "2-3x product views" },
+    });
+    // Red herring: a catalog deploy right before.
+    ctx.change({
+      minute: t0 - 4 - rng.float(0, 1),
+      kind: "deploy",
+      service: "catalog-svc",
+      author: ctx.person(),
+      summary: "Add JSON-LD structured data to product pages (SEO-58)",
+      details: { from_version: "v3.8.1", to_version: "v3.9.0", commit: rng.hex(7) },
+      diff: [
+        "--- a/src/product/render.ts",
+        "+++ b/src/product/render.ts",
+        "@@ -41,6 +41,9 @@ export function renderProductPage(product: Product, head: string[]) {",
+        "   const html = renderProduct(product);",
+        "+  // SEO-58: schema.org Product markup",
+        "+  const jsonLd = JSON.stringify({ '@type': 'Product', name: product.name, sku: product.sku, offers: { price: product.price } });",
+        "+  head.push(`<script type=\"application/ld+json\">${jsonLd}</script>`);",
+        "   return html;",
+      ].join("\n"),
+    });
+
+    const R = 3;
+    world.during("web-gateway", t0, null, (s, e) => {
+      const t = ramp(e, R);
+      s.values.rps *= 1 + 1.7 * t;
+      set(s, "cpu_pct", 52, t);
+      set(s, "latency_p99_ms", 4300, ramp(e - 1, 4));
+      set(s, "latency_p50_ms", 640, ramp(e - 1, 4));
+      set(s, "error_rate", 0.06, ramp(e - 2, 4));
+    });
+    world.during("catalog-svc", t0, null, (s, e) => {
+      s.values.rps *= 1 + 1.7 * ramp(e, R);
+      set(s, "replicas", 6, ramp(e, 1.5)); // the autoscaler adds two pods, then hits the ceiling
+      set(s, "cpu_pct", 97, ramp(e - 0.5, R));
+      set(s, "latency_p50_ms", 620, ramp(e - 1, 4));
+      set(s, "latency_p99_ms", 4100, ramp(e - 1, 4));
+      set(s, "error_rate", 0.11, ramp(e - 2, 4));
+      s.latencyMul = 1 + 18 * ramp(e - 1, 4);
+      s.fault = { rate: 0.1 * ramp(e - 2, 4), message: "upstream request timeout: catalog-svc did not respond within 8000ms" };
+    });
+    world.during("inventory-svc", t0, null, (s, e) => {
+      s.values.rps *= 1 + 1.4 * ramp(e, R);
+      set(s, "cpu_pct", 41, ramp(e, R));
+    });
+    world.during("catalog-db", t0, null, (s, e) => {
+      s.values.queries_per_s *= 1 + 0.25 * ramp(e, R);
+      set(s, "cpu_pct", 38, ramp(e, R));
+    });
+    world.during("redis-cache", t0, null, (s, e) => {
+      s.values.ops_per_s *= 1 + 1.5 * ramp(e, R);
+    });
+
+    world.emit("web-gateway", t0, null, "INFO", (e) => 2 * ramp(e, 2), (r) => `promo banner impression campaign=flash_sale_dec session=s_${r.hex(6)}`);
+    world.emit("catalog-svc", t0 + 1, null, "WARN", 1.2, (r) => `HorizontalPodAutoscaler catalog-svc: desired replicas ${r.int(13, 17)} exceeds maxReplicas 6; capping`);
+    world.emit("catalog-svc", t0 + 1, null, "WARN", (e) => 3 * ramp(e, 3), (r) => `event loop lag ${r.int(180, 900)}ms (cpu throttled ${r.int(38, 71)}% of periods)`);
+    world.emit("catalog-svc", t0 + 2, null, "ERROR", (e) => 3 * ramp(e, 3), (r) => `request aborted after 8000ms: GET /products/${sku(r)} (queue depth ${r.int(120, 480)})`);
+    world.emit("web-gateway", t0 + 2, null, "ERROR", (e) => 4 * ramp(e, 3), (r) => `GET /api/products/${sku(r)} 504 upstream=catalog-svc 8002ms`);
+
+    // Adding capacity fixes latency but not the traffic, which stays high.
+    const scaleOut = (replicas: number) => (w: World, healthy: World, from: number) => {
+      for (let m = Math.floor(from); m < w.minutes; m++) {
+        const r = ramp(m - from, 3);
+        const s = w.at(m, "catalog-svc");
+        const h = healthy.at(m, "catalog-svc");
+        s.values.replicas = lerp(s.values.replicas, replicas, ramp(m - from, 1.5));
+        s.values.cpu_pct = lerp(s.values.cpu_pct, 61, r);
+        for (const k of ["latency_p50_ms", "latency_p99_ms", "error_rate"]) s.values[k] = lerp(s.values[k], h.values[k], r);
+        s.latencyMul = lerp(s.latencyMul, 1, r);
+        s.fault = r >= 0.98 || !s.fault ? null : { ...s.fault, rate: s.fault.rate * (1 - r) };
+        const g = w.at(m, "web-gateway");
+        const gh = healthy.at(m, "web-gateway");
+        for (const k of ["latency_p50_ms", "latency_p99_ms", "error_rate"]) g.values[k] = lerp(g.values[k], gh.values[k], r);
+      }
+    };
+
+    return {
+      alert: {
+        minute: t0 + 4,
+        title: "Product page p99 above SLO, 504s rising",
+        severity: "SEV2",
+        service: "web-gateway",
+        metric: "latency_p99_ms",
+        description: "GET /api/products/{id} p99 is 4.3 s (SLO 800 ms) and 504s from catalog-svc are climbing. A flash sale launched minutes ago.",
+      },
+      remedies: [
+        { action: { type: "scale_service", target: "catalog-svc" }, recoveryMinutes: 3, note: "Ceiling raised and replicas doubled to 12; CPU per pod falls to ~60% while traffic stays high.", apply: scaleOut(12) },
+        { action: { type: "rollback_change", target: hpa.id }, recoveryMinutes: 4, note: "maxReplicas back to 16: the autoscaler adds the pods it wanted (~14).", apply: scaleOut(14) },
+        { action: { type: "rollback_change", target: promo.id }, recoveryMinutes: 2, note: "The banner is switched off and traffic falls back to normal, which also cancels the sale." },
+      ],
+      truth: {
+        rootCauseServices: ["catalog-svc"],
+        acceptableCategories: ["capacity", "config_change", "resource_exhaustion"],
+        causalChangeId: hpa.id,
+        acceptableChangeIds: [promo.id],
+        summary:
+          "A flash sale roughly tripled product traffic. catalog-svc should have scaled out, but a cost-saving change ~50 minutes earlier had lowered its autoscaler ceiling from 16 to 6 replicas. Pods hit 97% CPU, requests queued and timed out, and product pages returned 504s. The catalog deploy 4 minutes earlier only added SEO markup.",
+        keyEvidence: [
+          { type: "change", id: hpa.id, label: "HPA maxReplicas 16 -> 6" },
+          { type: "metric", service: "catalog-svc", metric: "replicas", label: "replicas flat at the ceiling" },
+          { type: "metric", service: "catalog-svc", metric: "cpu_pct", label: "catalog-svc CPU saturation" },
+          { type: "log", service: "catalog-svc", pattern: "exceeds maxReplicas", label: "autoscaler capped" },
+        ],
+      },
+    };
+  },
+};
+
+// ---------------------------------------------------------------------------
+// 7. Internal TLS certificate expires; a base-image deploy minutes earlier
+// ---------------------------------------------------------------------------
+const certExpiry: ScenarioDef = {
+  id: "cert-expiry",
+  title: "Stock lookups failing on checkout and product pages",
+  teaser: "5xx errors on checkout and product pages all point at inventory-svc, which deployed a new base image minutes ago. Yet its own error rate looks fine.",
+  difficulty: "hard",
+  tags: ["certificate expiry", "no change caused it", "misleading deploy"],
+  quietServices: ["inventory-svc", "catalog-svc", "orders-svc", "web-gateway"],
+  setup(ctx) {
+    const { world, t0, rng } = ctx;
+    const iso = (ts: number) => new Date(ts).toISOString().replace(/\.\d+Z$/, "Z");
+    const notAfter = iso(ctx.ts(t0));
+
+    // Red herring: a base-image bump that touches OpenSSL, minutes before.
+    ctx.change({
+      minute: t0 - 6 - rng.float(0, 1.5),
+      kind: "deploy",
+      service: "inventory-svc",
+      author: ctx.person(),
+      summary: "Bump base image node:22.11-alpine -> node:22.12-alpine (OpenSSL 3.3.2)",
+      details: { from_version: "v4.2.0", to_version: "v4.2.1", commit: rng.hex(7), ticket: "SEC-204" },
+      diff: "--- a/Dockerfile\n+++ b/Dockerfile\n-FROM node:22.11-alpine\n+FROM node:22.12-alpine\n # OpenSSL 3.3.1 -> 3.3.2 (CVE-2024-6119)",
+    });
+
+    // The real clue has been in the logs all along: renewals keep failing.
+    world.emit("inventory-svc", 0, t0, "WARN", 0.12, () => `cert-manager: certificate "inventory-svc-tls" renewal failed: issuer "internal-ca" not ready (ACME account key missing); certificate expires ${notAfter}`);
+    world.emit("inventory-svc", 0, t0, "INFO", 0.1, (_r, m) => `tls: serving certificate inventory-svc-tls valid until ${notAfter} (${Math.max(0, Math.round(t0 - m))}m remaining)`);
+
+    const R = 0.5;
+    world.during("inventory-svc", t0, null, (s, e) => {
+      const t = ramp(e, R);
+      s.values.rps *= 1 - 0.93 * t; // handshakes fail before requests reach the service
+      set(s, "cpu_pct", 14, t);
+      s.fault = { rate: 0.95 * t, message: "x509: certificate has expired or is not yet valid", failFast: true };
+    });
+    world.during("catalog-svc", t0, null, (s, e) => set(s, "error_rate", 0.34, ramp(e, R)));
+    world.during("orders-svc", t0, null, (s, e) => {
+      set(s, "error_rate", 0.47, ramp(e, R));
+      s.values.rps *= 1 - 0.1 * ramp(e, R);
+    });
+    world.during("web-gateway", t0, null, (s, e) => set(s, "error_rate", 0.19, ramp(e, R)));
+    world.during("payments-svc", t0, null, (s, e) => {
+      s.values.rps *= 1 - 0.85 * ramp(e, R); // checkouts fail before they reach payment
+    });
+    world.during("kafka", t0, null, (s, e) => set(s, "publish_rate", 9, ramp(e, 1)));
+
+    world.emit("catalog-svc", t0, null, "ERROR", 4, (r, m) =>
+      `get_stock failed: x509: certificate has expired or is not yet valid: current time ${iso(ctx.ts(m) + r.int(0, 59_999))} is after ${notAfter} (inventory-svc:8443) sku=${sku(r)}`);
+    world.emit("orders-svc", t0, null, "ERROR", 5, (r) => `reserve_stock failed for order ${ord(r)}: x509: certificate has expired or is not yet valid (inventory-svc:8443)`);
+    world.emit("inventory-svc", t0, null, "WARN", 6, (r) => `http: TLS handshake error from 10.4.${r.int(0, 9)}.${r.int(2, 250)}:${r.int(30000, 60000)}: remote error: tls: bad certificate`);
+    world.emit("web-gateway", t0, null, "ERROR", 4, (r) =>
+      r.chance(0.5) ? `POST /api/checkout 502 upstream=orders-svc ${r.int(20, 90)}ms` : `GET /api/products/${sku(r)} 502 upstream=catalog-svc ${r.int(15, 60)}ms`);
+
+    return {
+      alert: {
+        minute: t0 + 3,
+        title: "5xx on checkout and product pages",
+        severity: "SEV1",
+        service: "web-gateway",
+        metric: "error_rate",
+        description: "web-gateway 5xx ratio is 19% across POST /api/checkout and GET /api/products. Errors mention inventory-svc. Checkout success is down ~45%.",
+      },
+      remedies: [
+        {
+          action: { type: "rotate_credential", target: "inventory-svc" },
+          recoveryMinutes: 2,
+          note: "A fresh certificate is issued from the backup issuer and the pods hot-reload it; handshakes succeed again.",
+        },
+      ],
+      truth: {
+        rootCauseServices: ["inventory-svc"],
+        acceptableCategories: ["secret_or_credential", "infrastructure"],
+        causalChangeId: null,
+        summary:
+          "inventory-svc's internal TLS certificate expired. cert-manager had been failing to renew it for days (issuer not ready), and from the expiry minute every caller's TLS handshake failed, so stock lookups for product pages and checkout broke while inventory-svc's own error rate stayed flat. The base-image deploy 6 minutes earlier was unrelated.",
+        keyEvidence: [
+          { type: "log", service: "inventory-svc", pattern: "renewal failed", label: "cert-manager renewal failures" },
+          { type: "log", service: "catalog-svc", pattern: "certificate has expired", label: "x509 expired errors at callers" },
+          { type: "metric", service: "inventory-svc", metric: "rps", label: "inventory-svc traffic collapses" },
+        ],
+      },
+    };
+  },
+};
+
 export const SCENARIOS: ScenarioDef[] = [
   checkoutTimeouts,
   slowProductPages,
   paymentAuthFailures,
   ordersIntermittent503,
   checkoutProviderErrors,
+  flashSaleCapacity,
+  certExpiry,
 ];
 
 export function getScenario(id: string): ScenarioDef | undefined {

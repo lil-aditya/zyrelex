@@ -58,6 +58,7 @@ export const METRIC_META: Record<string, MetricMeta> = {
   provider_latency_ms: { unit: "ms", noise: 0.08, decimals: 0, description: "latency of calls to payment-provider" },
   provider_error_rate: { unit: "ratio", noise: 0.001, absNoise: true, ratio: true, decimals: 4, description: "fraction of payment-provider calls that failed" },
   cache_hit_rate: { unit: "ratio", noise: 0.005, absNoise: true, ratio: true, decimals: 3, description: "application-level cache hit ratio" },
+  replicas: { unit: "pods", noise: 0, absNoise: true, integer: true, decimals: 0, description: "running pods (managed by the horizontal pod autoscaler)" },
 };
 
 interface ServiceSpec extends Omit<ServiceDef, "metrics"> {
@@ -71,7 +72,7 @@ const SPECS: ServiceSpec[] = [
     team: "edge",
     description: "Public API gateway: routing, auth check, rate limiting",
     dependsOn: ["auth-svc", "catalog-svc", "orders-svc"],
-    baseline: { rps: 420, error_rate: 0.003, latency_p50_ms: 38, latency_p99_ms: 210, cpu_pct: 34, memory_mb: 610, pod_restarts: 0 },
+    baseline: { rps: 420, error_rate: 0.003, latency_p50_ms: 38, latency_p99_ms: 210, cpu_pct: 34, memory_mb: 610, pod_restarts: 0, replicas: 6 },
   },
   {
     id: "auth-svc",
@@ -79,7 +80,7 @@ const SPECS: ServiceSpec[] = [
     team: "identity",
     description: "Token validation and sessions",
     dependsOn: ["users-db", "redis-cache"],
-    baseline: { rps: 160, error_rate: 0.001, latency_p50_ms: 12, latency_p99_ms: 70, cpu_pct: 22, memory_mb: 380, pod_restarts: 0 },
+    baseline: { rps: 160, error_rate: 0.001, latency_p50_ms: 12, latency_p99_ms: 70, cpu_pct: 22, memory_mb: 380, pod_restarts: 0, replicas: 3 },
   },
   {
     id: "catalog-svc",
@@ -87,7 +88,7 @@ const SPECS: ServiceSpec[] = [
     team: "discovery",
     description: "Product catalogue and search",
     dependsOn: ["catalog-db", "redis-cache", "inventory-svc"],
-    baseline: { rps: 260, error_rate: 0.001, latency_p50_ms: 18, latency_p99_ms: 120, cpu_pct: 28, memory_mb: 720, pod_restarts: 0, cache_hit_rate: 0.94 },
+    baseline: { rps: 260, error_rate: 0.001, latency_p50_ms: 18, latency_p99_ms: 120, cpu_pct: 28, memory_mb: 720, pod_restarts: 0, replicas: 4, cache_hit_rate: 0.94 },
   },
   {
     id: "inventory-svc",
@@ -95,7 +96,7 @@ const SPECS: ServiceSpec[] = [
     team: "fulfilment",
     description: "Stock levels and reservations",
     dependsOn: ["catalog-db", "redis-cache"],
-    baseline: { rps: 300, error_rate: 0.001, latency_p50_ms: 9, latency_p99_ms: 60, cpu_pct: 25, memory_mb: 450, pod_restarts: 0, cache_hit_rate: 0.96 },
+    baseline: { rps: 300, error_rate: 0.001, latency_p50_ms: 9, latency_p99_ms: 60, cpu_pct: 25, memory_mb: 450, pod_restarts: 0, replicas: 3, cache_hit_rate: 0.96 },
   },
   {
     id: "orders-svc",
@@ -103,7 +104,7 @@ const SPECS: ServiceSpec[] = [
     team: "checkout",
     description: "Order creation and order history",
     dependsOn: ["orders-db", "payments-svc", "inventory-svc", "kafka"],
-    baseline: { rps: 55, error_rate: 0.002, latency_p50_ms: 85, latency_p99_ms: 420, cpu_pct: 30, memory_mb: 540, pod_restarts: 0, db_pool_in_use: 9, db_pool_wait_ms: 1.2 },
+    baseline: { rps: 55, error_rate: 0.002, latency_p50_ms: 85, latency_p99_ms: 420, cpu_pct: 30, memory_mb: 540, pod_restarts: 0, replicas: 3, db_pool_in_use: 9, db_pool_wait_ms: 1.2 },
   },
   {
     id: "payments-svc",
@@ -118,7 +119,7 @@ const SPECS: ServiceSpec[] = [
       latency_p99_ms: 650,
       cpu_pct: 26,
       memory_mb: 500,
-      pod_restarts: 0,
+      pod_restarts: 0, replicas: 3,
       db_pool_in_use: 11,
       db_pool_wait_ms: 1.5,
       provider_latency_ms: 180,
@@ -131,7 +132,7 @@ const SPECS: ServiceSpec[] = [
     team: "engagement",
     description: "Order e-mails, consumes order events from Kafka",
     dependsOn: ["kafka", "email-provider"],
-    baseline: { rps: 20, error_rate: 0.004, latency_p50_ms: 60, latency_p99_ms: 400, cpu_pct: 15, memory_mb: 300, pod_restarts: 0 },
+    baseline: { rps: 20, error_rate: 0.004, latency_p50_ms: 60, latency_p99_ms: 400, cpu_pct: 15, memory_mb: 300, pod_restarts: 0, replicas: 2 },
   },
   {
     id: "users-db",
