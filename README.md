@@ -1,10 +1,10 @@
 # WarRoom — an AI incident-response team that debugs production and proves it
 
-**WarRoom** is an autonomous multi-agent system that investigates production incidents the way a good on-call team does. A **Commander** triages the page. Four **specialists** (logs, metrics, traces, changes) dig through telemetry with real tools. A **Skeptic** tries to falsify the leading theory. A **Scribe** writes the postmortem. Every claim cites evidence (`L-1832`, `M:payments-db/queries_per_s`, `T-9f3a1c0b`, `C-4471`), and deterministic guardrails check that evidence against the telemetry: fabricated citations and cause-after-effect conclusions are flagged, not trusted.
+**WarRoom** is an autonomous multi-agent system that investigates production incidents the way a good on-call team does, then works out how to fix them. A **Commander** triages the page, using similar past incidents from **incident memory** as hypotheses. Four **specialists** (logs, metrics, traces, changes) dig through telemetry with real tools. A **Skeptic** tries to falsify the leading theory. A **Scribe** writes the postmortem while a **Responder** proposes fixes and tests each one in a **digital twin** of the incident. Every claim cites evidence (`L-1832`, `M:payments-db/queries_per_s`, `T-9f3a1c0b`, `C-4471`), and deterministic code checks the work: fabricated citations, cause-after-effect conclusions and fixes that don't actually fix anything are flagged, not trusted.
 
-- **Live demo:** https://zyrelex.vercel.app (no sign-in; if the shared daily quota is used up, paste your own free Gemini key in **Settings**, or open **Recorded investigations** to replay real runs)
+- **Live demo:** https://zyrelex.vercel.app (no sign-in; if the shared daily quota is used up, paste your own free Gemini key in **Settings**, or open **Recorded runs** to replay real investigations)
 - **Video walkthrough:** _add your YouTube/Vimeo link here_
-- Built for the Zyrelyx Global AI Hackathon (Dec 1–7, 2026)
+- Built for the Zyrelyx Global AI Hackathon (December 2026)
 
 ---
 
@@ -15,15 +15,18 @@ When a page fires, the first 30 minutes go to the same loop: open five dashboard
 - **Symptom ≠ cause.** Follow the dependency graph to where signals shifted *first*.
 - **Cause precedes effect.** A change can only be the trigger if it happened before the first anomaly, and its diff or config must explain the mechanism.
 - **Try to prove yourself wrong.** A dedicated Skeptic agent challenges the leading hypothesis. Objections trigger a follow-up investigation round.
+- **Test the fix before you trust it.** Restarting a leaking service looks like a fix for ten minutes. Every proposed action is tried in a digital twin, and code measures whether the incident actually ends and stays ended.
+- **Remember what happened last time.** Recurring incidents are common; matching on telemetry fingerprints surfaces the precedent and the fix that worked.
 - **Show your work.** Every finding links to raw evidence you can click and inspect.
 
 ## What you can do in the demo
 
-1. **Page the war room** on one of 5 fault scenarios injected into a simulated 15-component e-commerce platform. Each run uses a fresh random seed. Every scenario contains deliberate red herrings: an innocent deploy minutes before an external outage, a memory leak introduced 35 minutes before the symptoms, benign warnings that also exist in the baseline.
-2. Watch the agents work live (SSE stream): tool calls with arguments and outputs, the hypothesis board updating with calibrated confidence, the skeptic's checks, and services lighting up on the dependency map as they are queried.
-3. Read the **incident report**: root cause, causal chain, timeline, ruled-out hypotheses, remediation, and three machine verification checks. Click any evidence chip to see the raw log line, the metric chart with its detected onset, a trace waterfall, or the change diff.
-4. **Bring your own incident.** Paste raw logs (JSON lines or `timestamp LEVEL [service] message`), or upload a JSON telemetry bundle (logs, metrics, traces, changes). A sample bundle can be downloaded from the UI (`/api/sample-bundle`).
-5. Download the postmortem as Markdown, or the full event log as JSON. Runs can be replayed later (`/?run=<id>`).
+1. **Page the war room** on one of 7 fault scenarios injected into a simulated 15-component e-commerce platform. Each run uses a fresh random seed. Every scenario contains deliberate red herrings: an innocent deploy minutes before an external outage, a memory leak introduced 35 minutes before the symptoms, an OpenSSL base-image bump minutes before a certificate expires, a cost-saving autoscaler change 50 minutes before a flash sale.
+2. Watch the agents work live (SSE stream): similar past incidents recalled from memory, tool calls with arguments and outputs, the hypothesis board updating with calibrated confidence, the skeptic's checks, and services lighting up on the dependency map as they are queried.
+3. See the **remediation plan**: each candidate fix with its measured outcome in the digital twin (resolves, temporary, partial, no effect, worse), a before/after chart of the alert metric, the sign-off policy requires, and the blast radius.
+4. Read the **incident report**: root cause, causal chain, timeline, ruled-out hypotheses, and up to four machine verification checks. Click any evidence chip to see the raw log line, the metric chart with its detected onset, a trace waterfall, or the change diff.
+5. **Bring your own incident.** Paste raw logs (JSON lines or `timestamp LEVEL [service] message`), or upload a JSON telemetry bundle (logs, metrics, traces, changes). A sample bundle can be downloaded from the UI (`/api/sample-bundle`). Uploaded incidents get the full investigation; fixes are proposed but marked untested, since there is no twin.
+6. Download the postmortem as Markdown, or the full event log as JSON. Runs can be replayed later (`/?run=<id>`).
 
 ## Architecture
 
@@ -44,17 +47,23 @@ flowchart LR
       CHG[Changes]
       SKP[Skeptic]
       SCR[Scribe]
+      RSP[Responder]
     end
-    TOOLS[7 typed tools<br/>search_logs · query_metric · scan_anomalies<br/>search_traces · get_trace · list_changes · get_change]
+    TOOLS[7 read-only tools<br/>search_logs · query_metric · scan_anomalies<br/>search_traces · get_trace · list_changes · get_change<br/>shared per-run result cache]
+    TWIN[Digital twin<br/>dry_run_remediation: re-simulate with the action,<br/>measure recovery · policy-as-code]
+    MEM[(Incident memory<br/>telemetry fingerprints · seed cases)]
     STORE[(Telemetry store<br/>indexed logs/metrics/traces/changes)]
-    VERIFY[Deterministic guardrails<br/>citations · groundedness · causality]
+    VERIFY[Deterministic guardrails<br/>citations · groundedness · causality · counterfactual]
     LLM[Resilient LLM client<br/>rate limit · retry · failover · circuit breaker]
   end
-  SIM[Seeded fault simulator<br/>+ ground truth] --> STORE
+  SIM[Seeded fault simulator<br/>+ ground truth + causal fix model] --> STORE
+  SIM --> TWIN
   UP[Uploaded bundle / pasted logs] --> STORE
   UI -->|scenario / upload| API --> ORCH
-  ORCH --> CMD & LOGS & MET & TRC & CHG & SKP & SCR
+  MEM -->|precedents| ORCH -->|verified case| MEM
+  ORCH --> CMD & LOGS & MET & TRC & CHG & SKP & SCR & RSP
   LOGS & MET & TRC & CHG & SKP --> TOOLS --> STORE
+  RSP --> TWIN
   Agents --> LLM --> GEM[Gemini 3.5 Flash / Flash-Lite<br/>+ optional OpenAI-compatible fallback]
   ORCH --> VERIFY --> STORE
   ORCH -->|typed RunEvents| API -->|SSE| R --> UI
@@ -64,10 +73,11 @@ flowchart LR
 ### The investigation state machine (`src/lib/orchestrator/run.ts`)
 
 ```
-triage ─▶ investigate (specialists in parallel) ─▶ synthesize ─▶ challenge (skeptic)
-              ▲                                                      │ weakened / refuted
-              └──────────── follow-up plan (round 2) ◀───────────────┘
-─▶ report (scribe) ─▶ deterministic verification ─▶ stored run
+recall (incident memory) ─▶ triage ─▶ investigate (specialists in parallel) ─▶ synthesize ─▶ challenge (skeptic)
+                                          ▲                                                      │ weakened / refuted
+                                          └──────────── follow-up plan (round 2) ◀───────────────┘
+─▶ ┌ report (scribe)                                ┐ ─▶ deterministic verification ─▶ remember the case ─▶ stored run
+   └ remediate (responder + digital-twin dry runs)  ┘    (citations, causality, counterfactual, fix outcomes, policy)
 ```
 
 | Agent | Model role | Tools | Output (zod-validated) |
@@ -77,8 +87,9 @@ triage ─▶ investigate (specialists in parallel) ─▶ synthesize ─▶ cha
 | Metrics Analyst | fast | `scan_anomalies`, `query_metric` | `FindingsReport` |
 | Traces Analyst | fast | `search_traces`, `get_trace` | `FindingsReport` |
 | Change Analyst | fast | `list_changes`, `get_change`, `scan_anomalies` | `FindingsReport` |
-| Skeptic | smart | all 7 tools | `SkepticVerdict` |
+| Skeptic | smart | all 7 telemetry tools | `SkepticVerdict` |
 | Scribe | smart | — | `IncidentReport` |
+| Responder | smart | `dry_run_remediation`, `list_changes`, `get_change` | `RemediationPlan` |
 
 **Key design decisions**
 
@@ -87,6 +98,8 @@ triage ─▶ investigate (specialists in parallel) ─▶ synthesize ─▶ cha
 - **Token-efficient tools.** Tools return aggregates rather than raw dumps: log signature groups plus a 5-minute histogram, downsampled series with robust-statistics onset detection, a hot-span breakdown, the error origin (deepest failing span), and N+1 detection (repeated child spans collapsed as `×N`).
 - **Model routing by role.** Many cheap specialist calls go to Flash-Lite, while reasoning-heavy commander, skeptic and scribe calls go to Flash. Free-tier quotas are per model, so this also roughly doubles throughput.
 - **One event protocol** (`src/lib/orchestrator/events.ts`). The orchestrator emits typed events, the API streams them as SSE, and the UI folds them with a pure reducer. Stored runs and recordings replay through the same reducer.
+- **Shared tool cache.** Tools are pure functions of the telemetry, so identical calls from different agents (the metrics and change analysts both scan for anomalies; the skeptic re-reads the same diff) are answered once per run without spending tool budget.
+- **Report and remediation in parallel.** The Scribe and the Responder start from the same final hypothesis board and run concurrently, so testing fixes adds no wall-clock time.
 
 ### Reliability & failure handling
 
@@ -100,6 +113,8 @@ triage ─▶ investigate (specialists in parallel) ─▶ synthesize ─▶ cha
 | A specialist fails | Reported in the UI; synthesis continues with the remaining findings |
 | Commander triage fails | Default plan (all specialists) |
 | Scribe fails or budget runs out | Deterministic report assembled from the hypothesis board, flagged as *degraded* |
+| Responder fails | Candidate fixes derived by code from the leading hypothesis (rollback the trigger, fail over an external dependency, restart or scale the service), tested in the twin and marked as generated |
+| Incident memory unavailable | Recall and storage are best-effort; the investigation runs cold |
 | Platform timeout | Run deadline (`RUN_MAX_SECONDS`) below Vercel's 300 s; agents wrap up early as the deadline nears |
 | Client disconnects | Request abort propagates to every in-flight LLM call |
 | Public demo abuse | Per-IP rate limit plus a daily cap on the shared key (Redis-backed when configured); visitors can bring their own key, which is never stored |
@@ -112,6 +127,35 @@ No LLM is involved in judging the LLMs:
 1. **Citation resolution.** Every ref in findings and in the report is resolved against the telemetry store. Unresolvable refs are struck through in the UI, and specialists' unverifiable refs are flagged to the Commander before synthesis.
 2. **Groundedness.** The share of timeline and evidence claims backed by at least one valid ref.
 3. **Causality check.** The claimed triggering change must precede the first sustained anomaly (robust z-score, 3-point persistence) of the alerting metric or the cited metrics.
+4. **Counterfactual check** (simulated incidents). If the claimed trigger really caused the incident, reverting it in the twin should change the outcome. A report that blames a change whose rollback does nothing gets a failing check. It is shown, never used to edit the report or to grade it.
+5. **Fix verification.** Every action the Responder proposes is re-run by code in the twin, and the UI shows what the twin measured, not what the agent claimed. If the agent's pick isn't the best verified option, the better one is marked.
+6. **Policy as code** (`src/lib/remediation/policy.ts`). Each action gets a sign-off level: no approval (stateless restart, scale-out within limits), one approval (rollback of a deploy, config or flag; failover), escalation (re-enabling a revoked secret goes to security; reverting a change labelled `revenue` goes to its business owner; restarting a database goes to its team), or denied (restarting a third-party API). Blast radius = the target plus everything that depends on it.
+
+## Remediation in a digital twin (`src/lib/remediation`)
+
+Diagnosis is half the job. The Responder agent proposes two or three candidate actions (`rollback_change`, `restart_service`, `scale_service`, `failover_dependency`, `rotate_credential`) and tests them all with `dry_run_remediation`:
+
+1. The incident is re-simulated from the same seed with the action applied 5 minutes after the alert. Each scenario's causal model says which actions change the world and how fast it recovers: pods rolling, caches re-warming. Any other action has no effect, just as reverting an innocent change wouldn't help in production.
+2. Code compares the alert metric with the run where nothing was done, using the same robust baseline band as the anomaly detector, and classifies the outcome: **resolves** (back in the normal band and stays there), **temporary** (recovers, then comes back), **partial**, **no effect** or **worse**. It also counts how many of the platform's ~70 series are still abnormal.
+3. The policy engine attaches the sign-off level and blast radius, and the recommendation favours the action that resolves the incident with the least friction.
+
+The interesting cases are where the obvious move is wrong:
+
+| Scenario | Tempting action | Twin says | What works |
+| --- | --- | --- | --- |
+| Intermittent 503s (memory leak) | restart orders-svc | **temporary**: pods OOM again ~12 min later | roll back the leaking deploy |
+| Provider outage after a deploy | roll back the payments deploy | **no effect** | fail over to the standby provider |
+| API key revoked by rotation | roll back the rotation | resolves, but **escalation** (re-enables a revoked key) | restart payments-svc: resolves, no approval needed |
+| Flash sale vs. autoscaler ceiling | roll back the catalog deploy | **no effect** | scale out, or revert the ceiling change; switching off the sale also works but needs the business owner |
+| Expired certificate | roll back the OpenSSL base-image deploy | **no effect** | issue a new certificate |
+
+WarRoom never executes actions. For uploaded telemetry there is no twin, so proposals are shown as untested.
+
+## Incident memory (`src/lib/memory`)
+
+Before triage, WarRoom computes a fingerprint of the new incident from the telemetry alone: which series had shifted by alert time, and in which direction, plus the warning and error log signatures that did not exist in the baseline. It is compared with remembered cases using weighted Jaccard similarity. The same failure mode on a different seed scores 0.75–0.85; different incidents with look-alike symptoms stay at or below ~0.42, so only matches of 0.45 or more are recalled.
+
+Precedents go to the Commander and the Responder as hypotheses to test, never as evidence: they can't be cited, and every claim in the new report must still resolve against the new telemetry. After a verified report, the incident is stored as a new case (diagnosis, best verified fix, verification results), in Redis when configured. A fresh deployment starts with seed cases built from the recorded eval runs (`scripts/build-memory.ts`). Only runs whose diagnosis the grader confirmed are used, standing in for a human signing off a postmortem before it is remembered. Memory can be switched off in Settings to watch a cold investigation. The eval runs with memory off by default, so precedents can't inflate diagnosis accuracy.
 
 ## The simulator (`src/lib/sim`)
 
@@ -124,8 +168,10 @@ A seeded, deterministic model of a small e-commerce platform: 7 services, 4 Post
 | Checkouts failing, payments fast but wrong | Secret rotation revokes the provider API key, which `payments-svc` caches at start-up, so the provider returns 401s | orders deploy, DB vacuum blip, "provider" errors that look like an outage |
 | Intermittent 503s on order APIs | Memory leak deployed **35 min** before symptoms leads to OOMKilled pods and 503 bursts | gateway rate-limit change 3 min before, autoscaler event |
 | Checkout errors right after a payments deploy | **External** payment provider outage (probes fail) | a payments deploy 4 min earlier that only changed log format |
+| Flash sale: product pages timing out | A cost-saving change ~50 min earlier capped catalog-svc's autoscaler at 6 replicas; the sale's traffic saturates CPU | catalog deploy 4 min before (SEO markup), the sale itself |
+| Stock lookups failing on checkout and product pages | inventory-svc's internal TLS certificate **expired**; renewal had been failing for days. No change caused it | OpenSSL base-image deploy 6 min before; inventory-svc's own error rate stays flat |
 
-Each scenario carries machine-checkable ground truth (root-cause service, acceptable categories, triggering change, key evidence), which the eval harness uses.
+Each scenario carries machine-checkable ground truth (root-cause service, acceptable categories, triggering change, key evidence), which the eval harness uses, plus a causal fix model for the twin.
 
 ## Evaluation
 
@@ -133,20 +179,23 @@ Each scenario carries machine-checkable ground truth (root-cause service, accept
 npm run eval -- --seeds 2 --mode standard     # needs GEMINI_API_KEY
 ```
 
-The harness runs every scenario × seed through the full agent team and grades each report deterministically (`src/lib/eval/grade.ts`): correct root-cause service, acceptable category, correct triggering change (or correctly *none*), key-evidence recall, and citation precision. Results are written to `eval/RESULTS.md` and `eval/results.json`. Only numbers produced by this script are reported.
+The harness runs every scenario × seed through the full agent team and grades each report deterministically (`src/lib/eval/grade.ts`): correct root-cause service, acceptable category, correct triggering change (or correctly *none*), key-evidence recall and citation precision. It also records whether the recommended fix resolves the incident in the twin. Memory is off by default, so precedents can't inflate accuracy. Results are written to `eval/RESULTS.md` and `eval/results.json` after every run (`--resume` continues an interrupted eval). Only numbers produced by this script are reported.
 
-**Latest results** (2026-12-06, `standard` mode, Gemini 3.5 Flash + 3.5 Flash-Lite, 5 scenarios × 2 unseen seeds; full table in [`eval/RESULTS.md`](eval/RESULTS.md)):
+**Latest results** (2026-12-26, `standard` mode, memory off, Gemini 3.5 Flash + 3.5 Flash-Lite, 7 scenarios × 2 unseen seeds; full table in [`eval/RESULTS.md`](eval/RESULTS.md)):
 
 | Metric | Result |
 | --- | --- |
-| Correct root cause (service + category + exact triggering change, or correctly none) | **10 / 10** |
+| Correct root cause (service + category + exact triggering change, or correctly none) | **12 / 14** (service alone: 13 / 14) |
+| Recommended fix resolves the incident in the digital twin | **14 / 14** |
 | Citations that resolve in the telemetry | **100%** |
-| Causality check (trigger precedes first anomaly) | ok in 8 / 8 runs that claimed a trigger |
-| Key-evidence recall | 0.83 |
-| Median wall-clock per investigation | 90 s (max 164 s) |
-| Mean LLM calls per investigation | 21.1 |
+| Causality check (trigger precedes first anomaly) | ok in 10 / 10 runs that claimed a trigger |
+| Key-evidence recall | 0.87 |
+| Median wall-clock per investigation | 135 s (max 274 s) |
+| Mean LLM calls / tool calls served from the shared cache | 22.1 / 2.3 per run |
 
-This includes both red-herring traps: the innocent payments deploy 4 minutes before an external provider outage, and a memory leak deployed ~35 minutes before its symptoms. Caveat: 10 runs over 5 scenarios written by the author is a small sample, not a general benchmark of incident-response ability. The ten runs are bundled as replays (**Recorded investigations** on the landing page, `public/recordings/`).
+The two misses are reported as they are. On the revoked-key scenario, one run blamed the external `payment-provider` instead of `payments-svc`, though the category and trigger were right. On the certificate-expiry scenario, one run named the right service and, correctly, no trigger, but labelled it a config change. Neither certificate run blamed the decoy OpenSSL deploy. In two runs the Responder chose the policy-friendly option over the obvious one: a no-approval restart instead of re-enabling a revoked key (escalation), and a scale-out instead of reverting the autoscaler change.
+
+An earlier run on the original five scenarios, before remediation existed, scored 10 / 10. Caveat: 14 runs over 7 scenarios written by the author is a small sample, not a general benchmark of incident-response ability. All 14 runs are bundled as replays (**Recorded runs** on the landing page, `public/recordings/`), and the 12 whose diagnosis the grader confirmed seed the incident memory.
 
 ## Running locally
 
@@ -162,10 +211,11 @@ npm run dev                       # http://localhost:3000
 Without a server key the UI still works: paste your own Gemini key in **Settings**. It's kept in `sessionStorage` and sent only with your runs.
 
 ```bash
-npm test            # 28 unit/integration tests (simulator, tools, guardrails, grading, LLM adapters, orchestrator)
+npm test            # 43 unit/integration tests (simulator, tools, guardrails, twin, policy, memory, grading, LLM adapters, orchestrator)
 npm run typecheck
 npm run lint
 npm run record -- --scenarios checkout-timeouts --seed 7   # save a real run to public/recordings for replay
+npx tsx scripts/build-memory.ts                            # rebuild seed incident memory from the recordings
 ```
 
 > On Windows, run vitest from a path with an upper-case drive letter (`E:\…`). A lower-case `e:\` cwd loads vitest twice.
@@ -198,18 +248,20 @@ Only `alert` and at least one signal are required. The schema is in `src/lib/tel
 
 ```
 src/
-  app/                    Next.js App Router: page + route handlers (runs SSE, evidence, health, scenarios, sample bundle)
-  components/             War-room UI (topology map, agent cards, hypothesis board, report, evidence drawer, charts)
+  app/                    Next.js App Router: page + route handlers (runs SSE, evidence, health, memory, scenarios, sample bundle)
+  components/             War-room UI (topology map, agent cards, hypothesis board, memory, remediation, report, evidence drawer, charts)
   lib/
-    agents/               prompts, zod output schemas, ReAct runtime with budgets
+    agents/               prompts, zod output schemas, ReAct runtime with budgets and a shared tool cache
     orchestrator/         state machine, event protocol, verification guardrails, markdown renderer
+    remediation/          digital-twin dry runs, recovery measurement, policy-as-code, action validation
+    memory/               incident fingerprints, similarity, recall, case building (+ seed cases)
     llm/                  provider-neutral types, Gemini + OpenAI-compatible adapters, rate limiter, resilient client
-    tools/                7 typed investigation tools + health snapshot
+    tools/                7 investigation tools, the dry-run tool, health snapshot
     telemetry/            indexed store, robust anomaly detection, upload / raw-log ingestion
-    sim/                  seeded platform simulator, trace templates, fault scenarios with ground truth
+    sim/                  seeded platform simulator, trace templates, fault scenarios with ground truth and causal fix models
     eval/                 deterministic grader
-    server/               run store (memory / Upstash Redis) + rate limiting
-scripts/                  eval, record, LLM connectivity check
+    server/               run store and incident memory (memory / Upstash Redis) + rate limiting
+scripts/                  eval (resumable), record, build-memory, LLM connectivity check
 tests/                    vitest suites (+ scripted LLM test double and a mock OpenAI-compatible server)
 ```
 
@@ -217,12 +269,14 @@ tests/                    vitest suites (+ scripted LLM test double and a mock O
 
 - The demo platform is simulated. Its telemetry is realistic, but it was designed by the author. Real-world use goes through the upload or paste path. Native connectors (Datadog, Prometheus, Loki, Tempo, GitHub deploys) are the obvious next step and would plug into the same `TelemetryBundle` interface.
 - Reports are drafts for human review. Confidence values are model-estimated and not calibrated against a large benchmark.
+- The digital twin is only as good as the scenario's causal model, which the author wrote. It shows the remediation workflow end to end (propose, test, measure, sign off); in production the same contract would be backed by a canary or staging replay rather than a simulator.
+- Seed memory comes from the recorded eval runs, so a live run on a known scenario will usually find a strong precedent from a different seed. That is the recurring-incident case memory is meant for; switch memory off in Settings to see a cold investigation.
 - Free-tier Gemini quotas are small, so a full standard run takes about 15–30 LLM calls. Use **lean** mode or your own key if the shared quota runs out.
 - Without Redis, run history is per serverless instance.
 
 ## Third-party components & disclosure
 
-All application code, prompts, agent logic and scenarios were written during the Dec 1–7, 2026 sprint.
+All application code, prompts, agent logic and scenarios were written during the hackathon (December 2026).
 
 | Component | Use | License |
 | --- | --- | --- |
@@ -230,12 +284,12 @@ All application code, prompts, agent logic and scenarios were written during the
 | [Tailwind CSS](https://tailwindcss.com) 4 | styling | MIT |
 | [zod](https://zod.dev) 4 | schemas / validation / JSON Schema for tools | MIT |
 | [lucide-react](https://lucide.dev) | icons | ISC |
-| [Geist](https://vercel.com/font) font | typography | OFL |
+| [IBM Plex Sans / Mono](https://github.com/IBM/plex), [Newsreader](https://github.com/productiontype/Newsreader) fonts (via `next/font`) | typography | OFL |
 | [Vitest](https://vitest.dev), [tsx](https://tsx.is), ESLint, TypeScript | dev tooling | MIT / Apache-2.0 |
 | Google Gemini API (Gemini 3.5 Flash / Flash-Lite) | foundation models | Google API terms |
 | Upstash Redis REST API (optional) | run persistence | service terms |
 
-The project scaffold came from `create-next-app`. The chart colours follow a validated dark-surface palette.
+The project scaffold came from `create-next-app`. Agent identity colours follow a colour-blind-validated categorical palette and always appear next to a text label.
 
 ## License
 
