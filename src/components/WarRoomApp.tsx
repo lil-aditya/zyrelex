@@ -51,11 +51,13 @@ export interface EvalSummary {
   fixResolves?: string;
 }
 
-type Action = { type: "event"; event: RunEvent } | { type: "reset" } | { type: "load"; events: RunEvent[] };
+type Action = { type: "event"; event: RunEvent } | { type: "reset" } | { type: "load"; events: RunEvent[] } | { type: "lost"; error: string };
 
 function reducer(state: { events: RunEvent[]; run: typeof initialRunState }, a: Action) {
   if (a.type === "reset") return { events: [], run: initialRunState };
   if (a.type === "load") return { events: a.events, run: replayAll(a.events) };
+  // The stream died mid-run: keep what arrived, mark the run failed (client-side only).
+  if (a.type === "lost") return { ...state, run: reduceRun(state.run, { type: "run.failed", error: a.error, stats: state.run.stats, seq: -1, at: state.run.lastAt ?? 0 }) };
   return { events: [...state.events, a.event], run: reduceRun(state.run, a.event) };
 }
 
@@ -149,12 +151,25 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
     window.scrollTo({ top: 0, behavior: "instant" });
     const ac = new AbortController();
     abortRef.current = ac;
+    let received = false;
     try {
-      await streamRun({ ...body, mode, memory: memoryOn, ...(apiKey ? { apiKey } : {}) }, (event) => dispatch({ type: "event", event }), ac.signal);
+      await streamRun(
+        { ...body, mode, memory: memoryOn, ...(apiKey ? { apiKey } : {}) },
+        (event) => {
+          received = true;
+          dispatch({ type: "event", event });
+        },
+        ac.signal,
+      );
     } catch (e) {
       if (ac.signal.aborted) return;
-      setError(e instanceof Error ? e.message : String(e));
-      setView("home");
+      const msg = e instanceof Error ? e.message : String(e);
+      if (received) {
+        dispatch({ type: "lost", error: msg });
+      } else {
+        setError(msg);
+        setView("home");
+      }
     } finally {
       abortRef.current = null;
       fetch("/api/runs").then((r) => r.json()).then((j) => setRecent(j.runs ?? [])).catch(() => undefined);
