@@ -4,6 +4,7 @@ import {
   type AgentRole,
   type AlertView,
   type Phase,
+  type RemediationView,
   type RunEvent,
   type RunMode,
   type RunSource,
@@ -11,6 +12,7 @@ import {
   type Verification,
 } from "../orchestrator/events";
 import type { IncidentReport } from "../agents/schemas";
+import type { MemoryMatch } from "../memory/cases";
 import type { EvidenceItem } from "../telemetry/store";
 import type { ServiceHealth } from "../tools/telemetry-tools";
 
@@ -22,7 +24,7 @@ export type Step =
       tool: string;
       args: Record<string, unknown>;
       at: number;
-      result?: { ok: boolean; summary: string; refs: string[]; services: string[]; output: unknown; durationMs: number };
+      result?: { ok: boolean; summary: string; refs: string[]; services: string[]; output: unknown; durationMs: number; cached?: boolean };
     };
 
 export interface AgentState {
@@ -57,6 +59,8 @@ export interface RunState {
   boardSource?: "triage" | "synthesis";
   verdicts: Array<{ round: number; hypothesisId: string; verdict: SkepticVerdict }>;
   report?: { report: IncidentReport; markdown: string; verification: Verification; evidence: Record<string, EvidenceItem>; degraded: boolean };
+  remediation?: RemediationView;
+  memory?: { searched: number; matches: MemoryMatch[]; storedAs?: string };
   stats: RunStats;
   status: "idle" | "running" | "completed" | "degraded" | "failed";
   error?: string;
@@ -134,7 +138,7 @@ export function reduceRun(state: RunState, e: RunEvent): RunState {
           ...a,
           steps: a.steps.map((st) =>
             st.kind === "tool" && st.callId === e.callId && !st.result
-              ? { ...st, result: { ok: e.ok, summary: e.summary, refs: e.refs, services: e.services, output: e.output, durationMs: e.durationMs } }
+              ? { ...st, result: { ok: e.ok, summary: e.summary, refs: e.refs, services: e.services, output: e.output, durationMs: e.durationMs, cached: e.cached } }
               : st,
           ),
         })),
@@ -146,6 +150,14 @@ export function reduceRun(state: RunState, e: RunEvent): RunState {
       return { ...s, board: e.board, boardSource: e.source };
     case "verdict":
       return { ...s, verdicts: [...s.verdicts, { round: e.round, hypothesisId: e.hypothesisId, verdict: e.verdict }] };
+    case "memory.recalled":
+      return { ...s, memory: { searched: e.searched, matches: e.matches } };
+    case "memory.stored":
+      return { ...s, memory: { searched: s.memory?.searched ?? 0, matches: s.memory?.matches ?? [], storedAs: e.caseId } };
+    case "remediation": {
+      const { plan, results, recommended, best, twin, degraded } = e;
+      return { ...s, remediation: { plan, results, recommended, best, twin, degraded } };
+    }
     case "llm.retry":
       return {
         ...s,

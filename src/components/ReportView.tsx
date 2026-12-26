@@ -74,7 +74,7 @@ export function ReportView({ state, onRef }: { state: RunState; onRef: (r: strin
         </div>
 
         <RuleHeading className="mt-12">Checked by code, not by a model</RuleHeading>
-        <div className="mt-4 grid gap-px overflow-hidden rounded-[5px] border border-line bg-line sm:grid-cols-3">
+        <div className={`mt-4 grid gap-px overflow-hidden rounded-[5px] border border-line bg-line sm:grid-cols-2 ${v.counterfactual ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
           <Verdict
             state={v.invalidRefs.length === 0 ? "pass" : "fail"}
             title="Citations resolve"
@@ -88,6 +88,14 @@ export function ReportView({ state, onRef }: { state: RunState; onRef: (r: strin
             value={v.causality.status === "ok" ? "OK" : v.causality.status === "violation" ? "Violation" : "N/A"}
             detail={v.causality.detail}
           />
+          {v.counterfactual && (
+            <Verdict
+              state={v.counterfactual.status === "consistent" ? "pass" : "fail"}
+              title="Undoing it fixes it"
+              value={v.counterfactual.status === "consistent" ? "Yes" : "No"}
+              detail={v.counterfactual.detail}
+            />
+          )}
         </div>
 
         <RuleHeading className="mt-12">Causal chain</RuleHeading>

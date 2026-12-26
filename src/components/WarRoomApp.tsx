@@ -35,6 +35,7 @@ interface Recording {
   rootCause?: string;
   durationMs?: number;
   model?: string;
+  fix?: string;
 }
 export interface EvalSummary {
   runs: number;
@@ -47,6 +48,7 @@ export interface EvalSummary {
   meanLlmCalls: string;
   smart: string;
   fast: string;
+  fixResolves?: string;
 }
 
 type Action = { type: "event"; event: RunEvent } | { type: "reset" } | { type: "load"; events: RunEvent[] };
@@ -69,6 +71,7 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [mode, setMode] = useState<RunMode>("standard");
+  const [memoryOn, setMemoryOn] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const replayTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -77,6 +80,7 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
     void Promise.resolve().then(() => {
       setApiKey(sessionStorage.getItem("warroom.apiKey") ?? "");
       setMode(localStorage.getItem("warroom.mode") === "lean" ? "lean" : "standard");
+      setMemoryOn(localStorage.getItem("warroom.memory") !== "off");
     });
     fetch("/api/health").then((r) => r.json()).then(setHealth).catch(() => undefined);
     fetch("/api/runs").then((r) => r.json()).then((j) => setRecent(j.runs ?? [])).catch(() => undefined);
@@ -146,7 +150,7 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
     const ac = new AbortController();
     abortRef.current = ac;
     try {
-      await streamRun({ ...body, mode, ...(apiKey ? { apiKey } : {}) }, (event) => dispatch({ type: "event", event }), ac.signal);
+      await streamRun({ ...body, mode, memory: memoryOn, ...(apiKey ? { apiKey } : {}) }, (event) => dispatch({ type: "event", event }), ac.signal);
     } catch (e) {
       if (ac.signal.aborted) return;
       setError(e instanceof Error ? e.message : String(e));
@@ -217,8 +221,9 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
                 that shows its work.
               </h1>
               <p className="mt-7 max-w-[35rem] text-[16.5px] leading-[1.65] text-ink-2">
-                When an alert fires, WarRoom pages seven AI agents. They split the logs, metrics, traces and change history between them, argue over the cause and write the postmortem. Then
-                ordinary code checks every citation and confirms that the cause came before the effect.
+                When an alert fires, WarRoom pages eight AI agents. They split the logs, metrics, traces and change history between them, argue over the cause, write the postmortem and
+                try candidate fixes in a digital twin of the incident. Ordinary code then checks every citation, confirms the cause came before the effect, and measures whether each fix
+                actually worked.
               </p>
               <div className="mt-9 flex flex-wrap items-center gap-3">
                 <a href="#incidents" className={btn("primary")}>
@@ -270,13 +275,13 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
                 text="Real investigations from the eval run, played back from their saved event logs and sped up. Nothing is sent to a model during playback, so these work even when the live quota is busy."
               />
               {recordings.length > 0 && (
-                <Table head={["Incident", "Seed", "Root cause found", "Model", "Time", ""]}>
+                <Table head={["Incident", "Seed", "Root cause found", "Fix tested in twin", "Time", ""]}>
                   {recordings.map((r) => (
                     <tr key={r.file} className="group transition-colors hover:bg-surface-2/60">
                       <td className="px-4 py-3 text-ink">{r.title}</td>
                       <td className="px-4 py-3 font-mono text-[12px] text-ink-2">{r.file.match(/-(\d+)$/)?.[1] ?? ""}</td>
                       <td className="px-4 py-3 text-ink-2">{r.rootCause ?? ""}</td>
-                      <td className="px-4 py-3 font-mono text-[12px] text-ink-3">{shortModel(r.model)}</td>
+                      <td className="px-4 py-3 text-[12.5px] text-ink-2">{r.fix ?? <span className="font-mono text-[12px] text-ink-3">{shortModel(r.model)}</span>}</td>
                       <td className="px-4 py-3 font-mono text-[12px] tabular-nums text-ink-2">{r.durationMs ? fmtDuration(r.durationMs) : ""}</td>
                       <td className="px-4 py-2.5 text-right">
                         <button onClick={() => void openRecording(r.file)} className={cx(btn("secondary", "sm"), "group-hover:border-ink group-hover:bg-ink group-hover:text-surface-1")}>
@@ -338,14 +343,17 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
         <SettingsDialog
           apiKey={apiKey}
           mode={mode}
+          memoryOn={memoryOn}
           health={health}
           onClose={() => setSettingsOpen(false)}
-          onSave={(k, m) => {
+          onSave={(k, m, mem) => {
             setApiKey(k);
             setMode(m);
+            setMemoryOn(mem);
             if (k) sessionStorage.setItem("warroom.apiKey", k);
             else sessionStorage.removeItem("warroom.apiKey");
             localStorage.setItem("warroom.mode", m);
+            localStorage.setItem("warroom.memory", mem ? "on" : "off");
             setSettingsOpen(false);
           }}
         />
@@ -371,7 +379,7 @@ function Roster({ health, className }: { health: Health | null; className?: stri
     <aside className={cx("self-start rounded-md border border-line bg-surface-1", className)} aria-label="Agents">
       <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
         <span className={label}>On-call roster</span>
-        <span className="font-mono text-[11px] text-ink-3">7 agents</span>
+        <span className="font-mono text-[11px] text-ink-3">{ROLES.length} agents</span>
       </div>
       <ul className="divide-y divide-line">
         {ROLES.map((r) => {
@@ -388,11 +396,19 @@ function Roster({ health, className }: { health: Health | null; className?: stri
           );
         })}
       </ul>
-      <div className="flex items-start gap-3 border-t border-line bg-surface-2/50 px-4 py-2.5">
-        <span className="mt-[6px] inline-block h-2 w-2 shrink-0 rounded-[2px] border border-ink" aria-hidden />
-        <div className="text-[12.5px] leading-snug text-ink-2">
-          <span className="font-medium text-ink">Verifier.</span> Plain code, no model: resolves every citation and checks that the trigger precedes the first anomaly.
-        </div>
+      <div className="space-y-2 border-t border-line bg-surface-2/50 px-4 py-3">
+        {[
+          ["Verifier", "Plain code, no model: resolves every citation and checks that the trigger precedes the first anomaly."],
+          ["Digital twin", "Re-simulates the incident with each proposed fix applied and measures whether the alert metric recovers."],
+          ["Incident memory", "Recalls past incidents with a matching telemetry fingerprint, as hypotheses to test."],
+        ].map(([t, d]) => (
+          <div key={t} className="flex items-start gap-3">
+            <span className="mt-[6px] inline-block h-2 w-2 shrink-0 rounded-[2px] border border-ink" aria-hidden />
+            <div className="text-[12.5px] leading-snug text-ink-2">
+              <span className="font-medium text-ink">{t}.</span> {d}
+            </div>
+          </div>
+        ))}
       </div>
     </aside>
   );
@@ -402,7 +418,9 @@ function EvalStrip({ s }: { s: EvalSummary }) {
   const cells = [
     { value: `${s.correct}/${s.runs}`, text: "root causes correct: service, category and the triggering change" },
     { value: s.citationPrecision, text: "citation precision: share of cited evidence that actually exists" },
-    { value: s.evidenceRecall, text: "key-evidence recall against each scenario's ground truth" },
+    s.fixResolves
+      ? { value: s.fixResolves, text: "of recommended fixes resolve the incident when tested in the digital twin" }
+      : { value: s.evidenceRecall, text: "key-evidence recall against each scenario's ground truth" },
     { value: `${s.medianDurationS}s`, text: `median time to a verified report, ${s.meanLlmCalls} model calls on average` },
   ];
   return (
@@ -583,9 +601,24 @@ function CustomIncident({ onStart, disabled }: { onStart: (b: Record<string, unk
   );
 }
 
-function SettingsDialog({ apiKey, mode, health, onClose, onSave }: { apiKey: string; mode: RunMode; health: Health | null; onClose: () => void; onSave: (k: string, m: RunMode) => void }) {
+function SettingsDialog({
+  apiKey,
+  mode,
+  memoryOn,
+  health,
+  onClose,
+  onSave,
+}: {
+  apiKey: string;
+  mode: RunMode;
+  memoryOn: boolean;
+  health: Health | null;
+  onClose: () => void;
+  onSave: (k: string, m: RunMode, memory: boolean) => void;
+}) {
   const [k, setK] = useState(apiKey);
   const [m, setM] = useState<RunMode>(mode);
+  const [mem, setMem] = useState(memoryOn);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -625,6 +658,13 @@ function SettingsDialog({ apiKey, mode, health, onClose, onSave }: { apiKey: str
               ))}
             </div>
           </fieldset>
+          <label className="flex cursor-pointer items-start gap-3">
+            <input type="checkbox" checked={mem} onChange={(e) => setMem(e.target.checked)} className="mt-[3px] h-4 w-4 accent-[var(--text-primary)]" />
+            <span>
+              <span className="block text-[13px] font-medium text-ink">Use incident memory</span>
+              <span className="block text-[12.5px] leading-snug text-ink-2">Give the agents similar past incidents as hypotheses to test. Turn off to see a cold investigation.</span>
+            </span>
+          </label>
           {health && (
             <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-y-1.5 rounded-[5px] border border-line bg-surface-2/60 px-3.5 py-3 font-mono text-[11px] text-ink-2">
               <dt className="text-ink-3">server key</dt>
@@ -642,7 +682,7 @@ function SettingsDialog({ apiKey, mode, health, onClose, onSave }: { apiKey: str
           <button onClick={onClose} className={btn("ghost")}>
             Cancel
           </button>
-          <button onClick={() => onSave(k, m)} className={btn("primary")}>
+          <button onClick={() => onSave(k, m, mem)} className={btn("primary")}>
             Save
           </button>
         </div>

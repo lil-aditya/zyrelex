@@ -6,17 +6,19 @@ import results from "../../eval/results.json";
 function evalSummary(): EvalSummary | null {
   const rows = results.rows ?? [];
   if (!rows.length) return null;
+  const summary = results.summary as Record<string, unknown>;
   return {
     runs: rows.length,
     correct: rows.filter((r) => r.grade?.correct).length,
     scenarios: new Set(rows.map((r) => r.scenario)).size,
     seeds: new Set(rows.map((r) => r.seed)).size,
-    citationPrecision: results.summary.meanCitationPrecision,
-    evidenceRecall: results.summary.meanEvidenceRecall,
-    medianDurationS: results.summary.medianDurationS,
-    meanLlmCalls: results.summary.meanLlmCalls,
+    citationPrecision: String(summary.meanCitationPrecision),
+    evidenceRecall: String(summary.meanEvidenceRecall),
+    medianDurationS: Number(summary.medianDurationS),
+    meanLlmCalls: String(summary.meanLlmCalls),
     smart: results.models.smart[0],
     fast: results.models.fast[0],
+    ...(typeof summary.recommendedFixResolves === "string" ? { fixResolves: summary.recommendedFixResolves } : {}),
   };
 }
 

@@ -25,6 +25,7 @@ function ToolStep({ step, onRef }: { step: Extract<Step, { kind: "tool" }>; onRe
           <div className="truncate font-mono text-[11.5px]">
             <span className="text-ink">{step.tool}</span>
             <span className="text-ink-3">({argText(step.args)})</span>
+            {r?.cached && <span className="ml-1.5 text-live">cached</span>}
           </div>
           {r && <div className={cx("mt-0.5 text-[12px] leading-snug", r.ok ? "text-ink-2" : "text-crit")}>{r.summary}</div>}
         </div>

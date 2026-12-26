@@ -8,6 +8,8 @@ import type { EvidenceItem } from "@/lib/telemetry/store";
 import { AgentCard } from "./AgentPanel";
 import { EvidenceDrawer } from "./EvidenceDrawer";
 import { HypothesisBoardView } from "./HypothesisBoard";
+import { MemoryPanel } from "./MemoryPanel";
+import { RemediationPanel } from "./RemediationPanel";
 import { ReportView } from "./ReportView";
 import { TopologyMap } from "./TopologyMap";
 import { Panel, Status, btn, cx, fmtDuration, fmtNum, fmtTime, label } from "./ui";
@@ -17,7 +19,7 @@ const PHASES: Array<{ id: Phase; label: string }> = [
   { id: "investigate", label: "Investigate" },
   { id: "synthesize", label: "Synthesize" },
   { id: "challenge", label: "Challenge" },
-  { id: "report", label: "Report" },
+  { id: "report", label: "Report & fix" },
 ];
 
 export function RunView({
@@ -106,7 +108,7 @@ export function RunView({
         <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4 lg:col-span-5">
           <Stat name="Elapsed" value={fmtDuration(Math.max(0, elapsed))} />
           <Stat name="Model calls" value={state.stats.llmCalls} />
-          <Stat name="Tool calls" value={toolCalls} />
+          <Stat name="Tool calls" value={state.stats.cacheHits ? `${toolCalls} · ${state.stats.cacheHits} cached` : toolCalls} />
           <Stat name="Tokens in / out" value={`${fmtNum(state.stats.inputTokens)} / ${fmtNum(state.stats.outputTokens)}`} />
         </dl>
       </header>
@@ -142,6 +144,8 @@ export function RunView({
           <p className="mt-1 max-w-[100ch] text-[13.5px] leading-relaxed text-ink-2">{state.alert.description}</p>
         </div>
       )}
+
+      <MemoryPanel memory={state.memory} />
 
       {/* Phases */}
       <ol className="mt-6 grid grid-cols-5 gap-3" aria-label="Investigation phases">
@@ -209,6 +213,8 @@ export function RunView({
           </div>
         </div>
       </div>
+
+      <RemediationPanel view={state.remediation} onRef={onRef} />
 
       <ReportView state={state} onRef={onRef} />
 
