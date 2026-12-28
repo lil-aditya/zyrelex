@@ -1,14 +1,18 @@
 import { buildLLMClient } from "../src/lib/llm/config";
 import type { MemoryPort } from "../src/lib/memory/cases";
 import type { RunEvent, RunMode } from "../src/lib/orchestrator/events";
+import { runSingleAgent } from "../src/lib/orchestrator/baseline";
 import { runInvestigation } from "../src/lib/orchestrator/run";
 import { runScenario } from "../src/lib/sim/scenarios";
 
 /** Run one scenario investigation outside the web server (used by eval + record). */
-export async function runHeadless(scenarioId: string, seed: number, mode: RunMode, log = false, memory?: MemoryPort) {
+export type Variant = "team" | "single";
+
+export async function runHeadless(scenarioId: string, seed: number, mode: RunMode, log = false, memory?: MemoryPort, variant: Variant = "team") {
   const { bundle, truth } = runScenario(scenarioId, seed);
   const events: RunEvent[] = [];
-  const status = await runInvestigation({
+  const run = variant === "single" ? runSingleAgent : runInvestigation;
+  const status = await run({
     runId: `${scenarioId}-${seed}`,
     bundle,
     source: { kind: "scenario", scenarioId, seed, title: bundle.meta.title },

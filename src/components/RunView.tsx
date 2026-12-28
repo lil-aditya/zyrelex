@@ -6,11 +6,12 @@ import type { RunState } from "@/lib/client/run-state";
 import type { Phase, RunEvent } from "@/lib/orchestrator/events";
 import type { EvidenceItem } from "@/lib/telemetry/store";
 import { AgentCard } from "./AgentPanel";
+import { AskPanel } from "./AskPanel";
 import { EvidenceDrawer } from "./EvidenceDrawer";
 import { GuardrailBanner } from "./GuardrailBanner";
 import { HypothesisBoardView } from "./HypothesisBoard";
 import { MemoryPanel } from "./MemoryPanel";
-import { RemediationPanel } from "./RemediationPanel";
+import { RemediationPanel, type AppliedFix } from "./RemediationPanel";
 import { ReportView } from "./ReportView";
 import { TopologyMap } from "./TopologyMap";
 import { Panel, Status, btn, cx, fmtDuration, fmtNum, fmtTime, label } from "./ui";
@@ -43,6 +44,7 @@ export function RunView({
 }) {
   const [openRef, setOpenRef] = useState<string | null>(initialRef ?? null);
   const [fetched, setFetched] = useState<Record<string, EvidenceItem | null>>({});
+  const [applied, setApplied] = useState<AppliedFix | null>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (state.status !== "running") return;
@@ -185,10 +187,21 @@ export function RunView({
         </div>
       )}
 
-      <Panel title="Service map" meta="Health at alert time. Click a service to open its key metric." className="mt-6">
+      <Panel
+        title="Service map"
+        meta={applied ? `After applying “${applied.result.label}” in the twin (end of window). Click a service to open its key metric.` : "Health at alert time. Click a service to open its key metric."}
+        className="mt-6"
+      >
         <div className="mx-auto max-w-[1180px] px-3 pb-3 pt-4">
           <TopologyMap
-            services={state.services}
+            services={
+              applied
+                ? state.services.map((s) => {
+                    const a = applied.after.find((x) => x.id === s.id);
+                    return a ? { ...s, status: a.status, notes: a.abnormal } : s;
+                  })
+                : state.services
+            }
             touched={state.touched}
             rootCause={rootCause}
             onSelect={(svc) => {
@@ -224,9 +237,16 @@ export function RunView({
         </div>
       </div>
 
-      <RemediationPanel view={state.remediation} onRef={onRef} />
+      <RemediationPanel
+        view={state.remediation}
+        onRef={onRef}
+        {...(src?.kind === "scenario" ? { scenario: { scenarioId: src.scenarioId, seed: src.seed } } : {})}
+        onApplied={setApplied}
+      />
 
       <ReportView state={state} onRef={onRef} />
+
+      {state.report && src?.kind === "scenario" && done && <AskPanel scenario={{ scenarioId: src.scenarioId, seed: src.seed }} context={askContext(state)} onRef={onRef} />}
 
       {state.models && (
         <p className="mt-6 font-mono text-[11px] leading-relaxed text-ink-3">
@@ -250,4 +270,23 @@ function Stat({ name, value }: { name: string; value: string | number }) {
       <dd className="mt-1 truncate font-mono text-[16px] tabular-nums text-ink">{value}</dd>
     </div>
   );
+}
+
+/** What the follow-up agent is told about the finished investigation. */
+function askContext(state: RunState): string {
+  const r = state.report?.report;
+  if (!r) return "";
+  const rem = state.remediation;
+  const rec = rem?.results[rem.recommended];
+  return [
+    `Title: ${r.title}`,
+    `Root cause: ${r.root_cause.service} (${r.root_cause.category})${r.root_cause.causal_change ? `, trigger ${r.root_cause.causal_change}` : ", no triggering change"}`,
+    `Summary: ${r.summary}`,
+    `Causal chain: ${r.root_cause.mechanism.join(" -> ")}`,
+    r.ruled_out.length ? `Ruled out: ${r.ruled_out.map((x) => `${x.hypothesis} (${x.reason})`).join("; ")}` : "",
+    rem ? `Fixes tested in the twin: ${rem.results.map((x) => `${x.label} -> ${x.outcome}`).join("; ")}. Recommended: ${rec?.label ?? "none"}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 5800);
 }

@@ -23,6 +23,13 @@ export interface IncidentCase {
   remediation?: { label: string; type: string; outcome: string; recoveredAfterMin?: number | null };
   verification: { citations: string; causality: string };
   runId?: string;
+  /** A human's verdict on the diagnosis (on-call review). Rejected cases are never recalled. */
+  review?: CaseReview;
+}
+
+export interface CaseReview {
+  verdict: "confirmed" | "rejected";
+  at: number;
 }
 
 export interface MemoryMatch {
@@ -34,6 +41,7 @@ export interface MemoryMatch {
   diagnosis: IncidentCase["diagnosis"];
   remediation?: IncidentCase["remediation"];
   shared: { anomalies: string[]; signatures: string[] };
+  confirmed?: boolean;
 }
 
 /** Where cases live (in-memory, Redis, bundled seeds). Injected into the orchestrator. */
@@ -48,6 +56,7 @@ export const STRONG_SCORE = 0.65;
 
 export function recall(cases: IncidentCase[], fp: Fingerprint, self?: { scenarioId?: string; seed?: number }, limit = 3): MemoryMatch[] {
   return cases
+    .filter((c) => c.review?.verdict !== "rejected")
     .filter((c) => !(self?.scenarioId && c.source.scenarioId === self.scenarioId && c.source.seed === self.seed))
     .map((c) => ({ c, sim: similarity(fp, c.fingerprint) }))
     .filter(({ sim }) => sim.score >= MIN_SCORE)
@@ -62,6 +71,7 @@ export function recall(cases: IncidentCase[], fp: Fingerprint, self?: { scenario
       diagnosis: c.diagnosis,
       ...(c.remediation ? { remediation: c.remediation } : {}),
       shared: sim.shared,
+      ...(c.review?.verdict === "confirmed" ? { confirmed: true } : {}),
     }));
 }
 
@@ -104,7 +114,7 @@ export function precedentsBlock(matches: MemoryMatch[]): string {
 ${matches
   .map(
     (m) =>
-      `- ${m.id} (${m.strength} match, similarity ${m.score}): "${m.title}" -> root cause ${m.diagnosis.service} (${m.diagnosis.category.replace(/_/g, " ")}${m.diagnosis.triggerKind ? `, triggered by a ${m.diagnosis.triggerKind.replace("_", " ")}` : ""}).${m.remediation ? ` Fix: ${m.remediation.label} -> ${m.remediation.outcome}.` : ""} Shared signals: ${[...m.shared.anomalies, ...m.shared.signatures.map((s) => `"${s.split("|")[1]}"`)].slice(0, 5).join(", ") || "few"}.`,
+      `- ${m.id} (${m.strength} match, similarity ${m.score}${m.confirmed ? ", diagnosis confirmed by on-call" : ""}): "${m.title}" -> root cause ${m.diagnosis.service} (${m.diagnosis.category.replace(/_/g, " ")}${m.diagnosis.triggerKind ? `, triggered by a ${m.diagnosis.triggerKind.replace("_", " ")}` : ""}).${m.remediation ? ` Fix: ${m.remediation.label} -> ${m.remediation.outcome}.` : ""} Shared signals: ${[...m.shared.anomalies, ...m.shared.signatures.map((s) => `"${s.split("|")[1]}"`)].slice(0, 5).join(", ") || "few"}.`,
   )
   .join("\n")}`;
 }

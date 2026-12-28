@@ -33,7 +33,7 @@ export interface SliMeasurement {
 
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
-function bandOf(points: number[], ratio: boolean) {
+export function bandOf(points: number[], ratio: boolean) {
   const base = points.slice(0, baselineLength(points.length));
   const med = median(base);
   const scale = Math.max(1.4826 * mad(base, med), Math.abs(med) * 0.05, ratio ? 0.004 : Math.abs(med) * 0.03 + 1e-9);

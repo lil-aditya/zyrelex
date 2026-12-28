@@ -15,7 +15,7 @@ import seedCases from "../src/lib/memory/seed-cases.json";
 import type { RunMode } from "../src/lib/orchestrator/events";
 import { SCENARIOS } from "../src/lib/sim/scenarios";
 import { saveRecording } from "./recordings";
-import { runHeadless } from "./run-headless";
+import { runHeadless, type Variant } from "./run-headless";
 
 try {
   process.loadEnvFile(".env.local");
@@ -35,6 +35,7 @@ const record = process.argv.includes("--record");
 const useMemory = arg("memory", "off") === "on";
 const out = arg("out", "eval");
 const resume = process.argv.includes("--resume");
+const variant = arg("variant", "team") as Variant;
 
 const memoryCases: IncidentCase[] = [...(seedCases as unknown as IncidentCase[])];
 const memory: MemoryPort | undefined = useMemory ? { list: async () => [...memoryCases], add: async (c) => void memoryCases.unshift(c) } : undefined;
@@ -61,7 +62,7 @@ async function main() {
   const rows: Row[] = prior.filter((r) => r.status === "completed" || r.status === "degraded");
   const list = SCENARIOS.filter((s) => !only.length || only.includes(s.id));
   if (rows.length) console.log(`resuming: ${rows.length} completed runs kept from ${out}/results.json`);
-  console.log(`WarRoom eval: ${list.length} scenarios × ${seeds} seeds, mode=${mode}, memory=${useMemory ? `on (${memoryCases.length} cases)` : "off"}`);
+  console.log(`WarRoom eval (${variant}): ${list.length} scenarios × ${seeds} seeds, mode=${mode}, memory=${useMemory ? `on (${memoryCases.length} cases)` : "off"}`);
   console.log(`models: ${JSON.stringify(describeServerModels())}`);
   for (const s of list) {
     for (let k = 0; k < seeds; k++) {
@@ -69,7 +70,7 @@ async function main() {
       if (rows.some((r) => r.scenario === s.id && r.seed === seed)) continue;
       console.log(`\n▶ ${s.id} seed=${seed}`);
       const t0 = Date.now();
-      const { status, events, bundle, truth } = await runHeadless(s.id, seed, mode, true, memory);
+      const { status, events, bundle, truth } = await runHeadless(s.id, seed, mode, true, memory, variant);
       const done = events.findLast((e) => e.type === "run.completed" || e.type === "run.failed");
       const stats = done && "stats" in done ? done.stats : undefined;
       const report = events.find((e) => e.type === "report");
@@ -136,11 +137,11 @@ function writeResults(rows: Row[], print: boolean) {
 
   mkdirSync(out, { recursive: true });
   const models = describeServerModels();
-  writeFileSync(`${out}/results.json`, JSON.stringify({ generatedAt: new Date().toISOString(), mode, memory: useMemory, models, summary, rows }, null, 2));
+  writeFileSync(`${out}/results.json`, JSON.stringify({ generatedAt: new Date().toISOString(), variant, mode, memory: useMemory, models, summary, rows }, null, 2));
   const md = [
     `# WarRoom eval results`,
     ``,
-    `Generated ${new Date().toISOString()} · mode \`${mode}\` · memory ${useMemory ? "on" : "off"} · ${rows.length} runs · models: smart \`${models.smart[0]}\`, fast \`${models.fast[0]}\``,
+    `Generated ${new Date().toISOString()} · ${variant === "single" ? "**single-agent baseline**" : "agent team"} · mode \`${mode}\` · memory ${useMemory ? "on" : "off"} · ${rows.length} runs · models: smart \`${models.smart[0]}\`, fast \`${models.fast[0]}\``,
     ``,
     `| Metric | Value |`,
     `| --- | --- |`,

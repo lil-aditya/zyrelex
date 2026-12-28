@@ -1,4 +1,4 @@
-import type { IncidentCase } from "../memory/cases";
+import type { CaseReview, IncidentCase } from "../memory/cases";
 import type { RunEvent } from "../orchestrator/events";
 
 /**
@@ -31,6 +31,9 @@ export interface RunStore {
   /** Incident memory, newest first. */
   addCase(c: IncidentCase): Promise<void>;
   listCases(limit: number): Promise<IncidentCase[]>;
+  /** On-call verdicts on remembered diagnoses, by case id. */
+  setReview(caseId: string, review: CaseReview): Promise<void>;
+  listReviews(): Promise<Record<string, CaseReview>>;
 }
 
 function stripEvents(run: StoredRun): StoredRunMeta {
@@ -44,6 +47,14 @@ class MemoryRunStore implements RunStore {
   private runs = new Map<string, StoredRun>();
   private counters = new Map<string, { n: number; exp: number }>();
   private cases: IncidentCase[] = [];
+  private reviews: Record<string, CaseReview> = {};
+
+  async setReview(caseId: string, review: CaseReview) {
+    this.reviews[caseId] = review;
+  }
+  async listReviews() {
+    return { ...this.reviews };
+  }
 
   async addCase(c: IncidentCase) {
     this.cases = [c, ...this.cases.filter((x) => x.id !== c.id)].slice(0, 300);
@@ -116,6 +127,15 @@ class UpstashRunStore implements RunStore {
     if (!ids.length) return [];
     const metas = await this.cmd<Array<string | null>>("MGET", ...ids.map((i) => `runmeta:${i}`));
     return metas.filter((m): m is string => Boolean(m)).map((m) => JSON.parse(m) as StoredRunMeta);
+  }
+  async setReview(caseId: string, review: CaseReview) {
+    await this.cmd("HSET", "memory:reviews", caseId, JSON.stringify(review));
+  }
+  async listReviews() {
+    const flat = await this.cmd<string[]>("HGETALL", "memory:reviews");
+    const out: Record<string, CaseReview> = {};
+    for (let i = 0; i + 1 < flat.length; i += 2) out[flat[i]] = JSON.parse(flat[i + 1]) as CaseReview;
+    return out;
   }
   async addCase(c: IncidentCase) {
     await this.cmd("LPUSH", "memory:cases", JSON.stringify(c));

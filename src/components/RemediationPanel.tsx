@@ -1,8 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import type { RemediationView } from "@/lib/orchestrator/events";
+import type { ApplyResult } from "@/lib/remediation/apply";
 import type { DryRunResult } from "@/lib/remediation/twin";
-import { Panel, RefChip, RoleMark, Tag, cx, label } from "./ui";
+import { Panel, RefChip, RoleMark, Tag, btn, cx, fmtTime, label } from "./ui";
+
+export type AppliedFix = ApplyResult & { approvedBy: string | null };
 
 const OUTCOME: Record<DryRunResult["outcome"], { text: string; tone: "good" | "warn" | "crit" | "muted" }> = {
   resolved: { text: "Resolves", tone: "good" },
@@ -48,9 +52,45 @@ function TwinChart({ r }: { r: DryRunResult }) {
   );
 }
 
-export function RemediationPanel({ view, onRef }: { view?: RemediationView; onRef: (r: string) => void }) {
+export function RemediationPanel({
+  view,
+  onRef,
+  scenario,
+  onApplied,
+}: {
+  view?: RemediationView;
+  onRef: (r: string) => void;
+  /** Present for simulated incidents: enables Approve & apply in the twin. */
+  scenario?: { scenarioId: string; seed: number };
+  onApplied?: (r: AppliedFix | null) => void;
+}) {
+  const [busy, setBusy] = useState<number | null>(null);
+  const [applied, setApplied] = useState<{ index: number; fix: AppliedFix } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   if (!view) return null;
   const rec = view.results[view.recommended];
+
+  const apply = async (i: number) => {
+    const r = view.results[i];
+    if (!scenario) return;
+    setBusy(i);
+    setError(null);
+    try {
+      const res = await fetch("/api/remediate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...scenario, action: r.action, approver: r.policy.decision === "auto" ? null : r.policy.approver }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      setApplied({ index: i, fix: j as AppliedFix });
+      onApplied?.(j as AppliedFix);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
   return (
     <Panel
       title={
@@ -95,6 +135,11 @@ export function RemediationPanel({ view, onRef }: { view?: RemediationView; onRe
                     Sign-off: <span className="text-ink-2">{r.policy.approver}</span>
                     {r.policy.reasons[0] ? ` · ${r.policy.reasons[0]}` : ""}
                   </p>
+                  {scenario && r.twin && r.policy.decision !== "deny" && (
+                    <button onClick={() => void apply(i)} disabled={busy !== null} className={cx(btn(isRec ? "primary" : "secondary", "sm"), "mt-3")}>
+                      {busy === i ? "Applying in twin…" : r.policy.decision === "auto" ? "Apply in twin" : r.policy.decision === "escalate" ? `Sign off as ${r.policy.approver} & apply` : "Approve & apply in twin"}
+                    </button>
+                  )}
                 </div>
                 <div>
                   <TwinChart r={r} />
@@ -118,6 +163,9 @@ export function RemediationPanel({ view, onRef }: { view?: RemediationView; onRe
           })}
         </ol>
 
+        {error && <p className="mt-3 text-[12.5px] text-crit">{error}</p>}
+        {applied && <Resolution fix={applied.fix} onReset={() => { setApplied(null); onApplied?.(null); }} />}
+
         {rec && (
           <div className="mt-5 grid gap-6 md:grid-cols-2">
             <div>
@@ -137,5 +185,36 @@ export function RemediationPanel({ view, onRef }: { view?: RemediationView; onRe
         </p>
       </div>
     </Panel>
+  );
+}
+
+/** What the platform looks like after the approved action ran in the twin. */
+function Resolution({ fix, onReset }: { fix: AppliedFix; onReset: () => void }) {
+  const r = fix.result;
+  const stillBad = fix.after.filter((s) => s.status !== "healthy");
+  const wasBad = fix.before.filter((s) => s.status !== "healthy");
+  const resolved = r.outcome === "resolved";
+  const t = fix.timeline;
+  return (
+    <div className={cx("fade-in mt-5 rounded-[5px] border px-4 py-4", resolved ? "border-good/40 bg-good/[0.05]" : "border-warn/40 bg-warn/[0.05]")}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Tag tone={resolved ? "good" : "warn"}>{resolved ? "Incident resolved in the twin" : r.outcome === "temporary" ? "Recovered, then came back" : "Still failing"}</Tag>
+        <span className="text-[13.5px] font-medium text-ink">{r.label}</span>
+        <button onClick={onReset} className={cx(btn("ghost", "sm"), "ml-auto")}>
+          Undo
+        </button>
+      </div>
+      <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2 font-mono text-[12px] sm:grid-cols-4">
+        <div><dt className="text-ink-3">alert</dt><dd className="text-ink">{fmtTime(t.alertAt)} UTC</dd></div>
+        <div><dt className="text-ink-3">{fix.approvedBy ? `approved (${fix.approvedBy})` : "applied"}</dt><dd className="text-ink">{fmtTime(t.appliedAt)} UTC</dd></div>
+        <div><dt className="text-ink-3">back to normal</dt><dd className="text-ink">{t.recoveredAt ? `${fmtTime(t.recoveredAt)} UTC` : "not in window"}</dd></div>
+        <div><dt className="text-ink-3">alert → recovered</dt><dd className="text-ink">{t.minutesAfterAlert !== null ? `${t.minutesAfterAlert} min` : "–"}</dd></div>
+      </dl>
+      <p className="mt-3 text-[13px] leading-relaxed text-ink-2">
+        {r.detail} Services outside their normal band at the end of the window: <span className="text-ink">{wasBad.length}</span> if nothing is done, <span className="text-ink">{stillBad.length}</span> with this action.
+        {stillBad.length > 0 && <> Still abnormal: {stillBad.map((s) => `${s.id} (${s.abnormal.slice(0, 2).join(", ")})`).join("; ")}.</>}
+      </p>
+      <p className="mt-2 text-[12px] text-ink-3">The service map above now shows the platform after this action. Nothing outside the simulation was changed.</p>
+    </div>
   );
 }
