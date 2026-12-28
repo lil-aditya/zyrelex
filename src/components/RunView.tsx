@@ -29,6 +29,7 @@ export function RunView({
   initialRef,
   onStop,
   onReset,
+  slices = 0,
 }: {
   state: RunState;
   events: RunEvent[];
@@ -36,6 +37,8 @@ export function RunView({
   initialRef?: string | null;
   onStop?: () => void;
   onReset: () => void;
+  /** Server requests this live run has spanned beyond the first (checkpoint resumes). */
+  slices?: number;
 }) {
   const [openRef, setOpenRef] = useState<string | null>(initialRef ?? null);
   const [fetched, setFetched] = useState<Record<string, EvidenceItem | null>>({});
@@ -113,9 +116,14 @@ export function RunView({
         </dl>
       </header>
 
-      {(replay || state.stats.retries > 0 || state.stats.failovers > 0 || state.notices.length > 0) && (
+      {(replay || slices > 0 || state.stats.retries > 0 || state.stats.failovers > 0 || state.notices.length > 0) && (
         <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px]">
           {replay && <span className="text-ink-2">Recorded run, played back from its saved event log. No model calls are made.</span>}
+          {slices > 0 && (
+            <span className="text-ink-2" title="Each server request runs one time slice, then hands the browser a signed checkpoint to resume from.">
+              Resumed from a signed checkpoint {slices}×: the run spans {slices + 1} server requests
+            </span>
+          )}
           {state.stats.retries > 0 && <span className="font-mono text-warn">{state.stats.retries} {state.stats.retries === 1 ? "retry" : "retries"}</span>}
           {state.stats.failovers > 0 && <span className="font-mono text-warn">{state.stats.failovers} {state.stats.failovers === 1 ? "failover" : "failovers"}</span>}
           {state.notices.slice(-2).map((n, i) => (

@@ -1,4 +1,5 @@
-import { runAgent, Budget, type AgentContext } from "../agents/runtime";
+import type { z } from "zod";
+import { Budget, runAgentResumable, type AgentContext, type AgentOptions, type AgentSnapshot, type SliceControl } from "../agents/runtime";
 import {
   COMMANDER_SYSTEM,
   contextBlock,
@@ -25,20 +26,19 @@ import {
   type Finding,
   type SpecialistRole,
 } from "../agents/schemas";
+import type { LLMClient, LLMHooks } from "../llm/client";
+import { isAbortError } from "../llm/types";
 import { buildCase, precedentsBlock, recall, type MemoryMatch, type MemoryPort } from "../memory/cases";
 import { fingerprint } from "../memory/fingerprint";
 import { OUTCOME_RANK } from "../remediation/measure";
 import { DECISION_RANK } from "../remediation/policy";
 import { dryRun, type DryRunResult } from "../remediation/twin";
-import { dryRunRemediation } from "../tools/remediation-tools";
-import type { ToolOutput } from "../tools/types";
-import type { LLMClient, LLMHooks } from "../llm/client";
-import { isAbortError } from "../llm/types";
 import type { TelemetryBundle } from "../sim/types";
 import { TelemetryStore } from "../telemetry/store";
-import { getChange, getTrace, healthSnapshot, listChanges, queryMetric, scanAnomalies, searchLogs, searchTraces, ALL_TOOLS } from "../tools/telemetry-tools";
-import type { ToolDef } from "../tools/types";
-import { emptyStats, type AgentRole, type RemediationView, type RunEvent, type RunEventBody, type RunMode, type RunSource } from "./events";
+import { dryRunRemediation } from "../tools/remediation-tools";
+import { ALL_TOOLS, getChange, getTrace, healthSnapshot, listChanges, queryMetric, scanAnomalies, searchLogs, searchTraces } from "../tools/telemetry-tools";
+import type { ToolDef, ToolOutput } from "../tools/types";
+import { emptyStats, type AgentRole, type RemediationView, type RunEvent, type RunEventBody, type RunMode, type RunSource, type RunStats } from "./events";
 import { reportToMarkdown } from "./markdown";
 import { annotateFindings, evidenceIndex, symptomOnset, verifyReport } from "./verify";
 
@@ -54,6 +54,55 @@ const MODE = {
   lean: { specialistSteps: 3, skepticSteps: 3, responderSteps: 2, rounds: 1, maxAssignments: 3, maxLlmCalls: 30, maxToolCalls: 44 },
 } as const;
 
+interface SpecialistResult {
+  agent: SpecialistRole;
+  round: number;
+  report?: FindingsReport;
+  error?: string;
+}
+
+type Assignment = { agent: SpecialistRole; objective: string; focus: string[] };
+type Step = "triage" | "investigate" | "synthesize" | "challenge" | "followup" | "finalize";
+
+/**
+ * Everything the investigation has done so far, as plain JSON. Between time
+ * slices the API signs it into a continuation token, so a run can continue in
+ * a fresh serverless invocation (or after a dropped connection) without any
+ * server-side state.
+ */
+export interface RunCheckpoint {
+  v: 1;
+  runId: string;
+  mode: RunMode;
+  startedAt: number;
+  deadline: number;
+  seq: number;
+  slices: number;
+  stats: RunStats;
+  budget: { llmCalls: number; toolCalls: number };
+  precedents: MemoryMatch[];
+  searched: number;
+  step: Step;
+  /** Which step+round already announced its phase (avoids duplicate phase events on resume). */
+  announced: string;
+  round: number;
+  plan?: TriagePlan;
+  results: SpecialistResult[];
+  investigate?: { round: number; assignments: Assignment[]; hypotheses: Array<{ id: string; statement: string }> };
+  board?: HypothesisBoard;
+  verdict?: SkepticVerdict;
+  /** Agents that started but have not finished; snapshot is absent until they first yield. */
+  agents: Record<string, { snapshot?: AgentSnapshot }>;
+  finalize: { report?: IncidentReport; reportDegraded?: boolean; remediation?: RemediationView };
+}
+
+export interface SliceOptions {
+  /** After this many ms, no new model calls start (once the slice made progress). */
+  softMs: number;
+  /** After this many ms, model calls still in flight are aborted and resumed next slice. */
+  hardMs: number;
+}
+
 export interface RunInput {
   runId: string;
   bundle: TelemetryBundle;
@@ -62,38 +111,64 @@ export interface RunInput {
   makeLLM: (hooks: LLMHooks, deadline: number) => LLMClient;
   emit: (event: RunEvent) => void;
   signal: AbortSignal;
-  /** Wall-clock budget for the whole run (platform timeout minus margin). */
+  /** Wall-clock budget for the whole run, across slices. */
   maxDurationMs: number;
   /** Incident memory (recall before triage, store after a verified report). Omit to run without memory. */
   memory?: MemoryPort;
+  /** Run in time slices; the run returns "suspended" with a checkpoint when a slice ends. */
+  slice?: SliceOptions;
+  /** Continue a suspended run. */
+  resumeFrom?: RunCheckpoint;
+  onCheckpoint?: (cp: RunCheckpoint) => void;
 }
 
-interface SpecialistResult {
-  agent: SpecialistRole;
-  round: number;
-  report?: FindingsReport;
-  error?: string;
-}
+export type RunOutcome = "completed" | "degraded" | "failed" | "suspended";
+
+class Suspend extends Error {}
 
 /**
  * The investigation state machine:
  *
- *   triage ─▶ investigate (parallel specialists) ─▶ synthesize ─▶ challenge (skeptic)
- *                 ▲                                                   │ weakened / refuted
- *                 └──────────── follow-up plan (round 2) ◀────────────┘
- *   ─▶ report (scribe) ─▶ deterministic verification (citations, causality)
+ *   recall ─▶ triage ─▶ investigate (parallel specialists) ─▶ synthesize ─▶ challenge (skeptic)
+ *                           ▲                                                   │ weakened / refuted
+ *                           └──────────── follow-up plan (round 2) ◀────────────┘
+ *   ─▶ finalize: scribe ∥ responder (twin dry runs) ─▶ deterministic verification ─▶ remember the case
  *
- * Every step degrades gracefully: a failed specialist is reported and skipped,
- * a failed commander falls back to a default plan, a failed scribe yields a
- * deterministic report built from the hypothesis board.
+ * Progress lives in a RunCheckpoint, so every step can stop at an agent-step
+ * boundary and resume later. Every step degrades gracefully: a failed
+ * specialist is skipped, a failed commander falls back to a default plan, a
+ * failed scribe yields a deterministic report, a failed responder yields
+ * code-generated fixes that are still tested in the twin.
  */
-export async function runInvestigation(input: RunInput): Promise<"completed" | "degraded" | "failed"> {
-  const started = Date.now();
+export async function runInvestigation(input: RunInput): Promise<RunOutcome> {
   const cfg = MODE[input.mode];
-  const stats = emptyStats();
-  let seq = 0;
-  const emit = (body: RunEventBody) => input.emit({ ...body, seq: seq++, at: Date.now() } as RunEvent);
-  const budget = new Budget(cfg.maxLlmCalls, cfg.maxToolCalls, started + input.maxDurationMs);
+  const now = Date.now();
+  const cp: RunCheckpoint = input.resumeFrom
+    ? structuredClone(input.resumeFrom)
+    : {
+        v: 1,
+        runId: input.runId,
+        mode: input.mode,
+        startedAt: now,
+        deadline: now + input.maxDurationMs,
+        seq: 0,
+        slices: 0,
+        stats: emptyStats(),
+        budget: { llmCalls: 0, toolCalls: 0 },
+        precedents: [],
+        searched: 0,
+        step: "triage",
+        announced: "",
+        round: 1,
+        results: [],
+        agents: {},
+        finalize: {},
+      };
+  const stats = cp.stats;
+  const emit = (body: RunEventBody) => input.emit({ ...body, seq: cp.seq++, at: Date.now() } as RunEvent);
+  const budget = new Budget(cfg.maxLlmCalls, cfg.maxToolCalls, cp.deadline);
+  budget.llmCalls = cp.budget.llmCalls;
+  budget.toolCalls = cp.budget.toolCalls;
   let lastStats = 0;
   const pushStats = (force = false) => {
     if (force || Date.now() - lastStats > 400) {
@@ -122,314 +197,363 @@ export async function runInvestigation(input: RunInput): Promise<"completed" | "
         emit({ type: "llm.failover", ...i });
       },
     },
-    budget.deadline,
+    cp.deadline,
   );
 
   const store = new TelemetryStore(input.bundle);
   const alert = input.bundle.alert;
   const health = healthSnapshot(store, alert.firedAt);
-  emit({
-    type: "run.started",
-    runId: input.runId,
-    source: input.source,
-    alert,
-    window: { start: store.start, end: store.end },
-    services: health,
-    mode: input.mode,
-    models: llm.describe(),
-  });
+  if (!input.resumeFrom) {
+    emit({
+      type: "run.started",
+      runId: input.runId,
+      source: input.source,
+      alert,
+      window: { start: store.start, end: store.end },
+      services: health,
+      mode: input.mode,
+      models: llm.describe(),
+    });
+  }
 
-  const cache = new Map<string, ToolOutput>();
+  // Slice control: stop starting calls after softMs (once something happened), abort in-flight calls at hardMs.
+  let callsThisSlice = 0;
+  const sliceStart = Date.now();
+  const slice: SliceControl | undefined = input.slice
+    ? {
+        shouldYield: () => callsThisSlice > 0 && Date.now() - sliceStart > input.slice!.softMs,
+        signal: AbortSignal.timeout(input.slice.hardMs),
+        onCall: () => void callsThisSlice++,
+      }
+    : undefined;
+
   const ctx: AgentContext = {
     llm,
     store,
     emit,
     signal: input.signal,
     budget,
-    cache,
+    cache: new Map<string, ToolOutput>(),
     onCacheHit: () => {
       stats.cacheHits = (stats.cacheHits ?? 0) + 1;
       pushStats();
     },
+    ...(slice ? { slice } : {}),
   };
   const ctxText = contextBlock(store, health);
-  let toolsUsed = 0;
-  const countTools = () => (toolsUsed = budget.toolCalls);
+  const precedentText = () => precedentsBlock(cp.precedents);
 
-  const agentStart = (agentId: string, role: AgentRole, objective: string, round: number) =>
-    emit({ type: "agent.started", agentId, role, objective, round });
+  /** Announce a phase once per step+round, even across slices. */
+  const phase = (key: string, body: Extract<RunEventBody, { type: "phase" }>) => {
+    if (cp.announced === key) return;
+    cp.announced = key;
+    emit(body);
+  };
+
+  /** Run (or resume) one agent. Returns its output, an error, or throws Suspend. */
+  const agent = async <T>(id: string, role: AgentRole, objective: string, round: number, opts: Omit<AgentOptions<z.ZodType>, "agentId">): Promise<{ output?: T; error?: string }> => {
+    if (!cp.agents[id]) {
+      cp.agents[id] = {};
+      emit({ type: "agent.started", agentId: id, role, objective, round });
+    }
+    try {
+      const r = await runAgentResumable(ctx, { ...opts, agentId: id }, cp.agents[id].snapshot);
+      if (!r.done) {
+        cp.agents[id] = { snapshot: r.snapshot };
+        throw new Suspend();
+      }
+      delete cp.agents[id];
+      return { output: r.output as T };
+    } catch (e) {
+      if (e instanceof Suspend || isAbortError(e)) throw e;
+      delete cp.agents[id];
+      return { error: errMsg(e) };
+    } finally {
+      cp.budget.toolCalls = budget.toolCalls;
+    }
+  };
+
+  /** Run several agents concurrently; suspend if any of them suspended. */
+  const all = async (jobs: Array<() => Promise<void>>) => {
+    const settled = await Promise.allSettled(jobs.map((j) => j()));
+    const failure = settled.find((s): s is PromiseRejectedResult => s.status === "rejected" && !(s.reason instanceof Suspend));
+    if (failure) throw failure.reason;
+    if (settled.some((s) => s.status === "rejected")) throw new Suspend();
+  };
+
+  const findingsFor = (results: SpecialistResult[]) =>
+    results.map((r) => ({
+      agent: r.round > 1 ? `${r.agent} (round ${r.round})` : r.agent,
+      summary: r.report?.summary ?? "",
+      findings: r.report ? annotateFindings(store, r.report.findings) : [],
+      error: r.error,
+    }));
+
+  const mergeAssignments = (assignments: Array<{ agent: SpecialistRole; objective: string; focus_services: string[] }>): Assignment[] => {
+    const merged = new Map<SpecialistRole, Assignment>();
+    for (const a of assignments.slice(0, cfg.maxAssignments)) {
+      const prev = merged.get(a.agent);
+      merged.set(a.agent, prev ? { agent: a.agent, objective: `${prev.objective} Also: ${a.objective}`, focus: [...new Set([...prev.focus, ...a.focus_services])] } : { agent: a.agent, objective: a.objective, focus: a.focus_services });
+    }
+    return [...merged.values()];
+  };
 
   try {
     if (!llm.configured) throw new Error("No LLM provider is configured on the server. Add GEMINI_API_KEY, or paste your own Gemini key in Settings.");
 
-    // ---- 0. Recall similar past incidents (deterministic) ---------------------------
-    let precedents: MemoryMatch[] = [];
-    let searched = 0;
-    if (input.memory) {
+    // ---- 0. Recall similar past incidents (deterministic, first slice only) -------
+    if (!input.resumeFrom && input.memory) {
       try {
         const cases = await input.memory.list();
-        searched = cases.length;
-        precedents = recall(cases, fingerprint(store), input.source.kind === "scenario" ? { scenarioId: input.source.scenarioId, seed: input.source.seed } : undefined);
+        cp.searched = cases.length;
+        cp.precedents = recall(cases, fingerprint(store), input.source.kind === "scenario" ? { scenarioId: input.source.scenarioId, seed: input.source.seed } : undefined);
       } catch {
-        precedents = [];
+        cp.precedents = [];
       }
-      emit({ type: "memory.recalled", searched, matches: precedents });
+      emit({ type: "memory.recalled", searched: cp.searched, matches: cp.precedents });
     }
-    const precedentText = precedentsBlock(precedents);
 
-    // ---- 1. Triage --------------------------------------------------------------
-    emit({ type: "phase", phase: "triage", round: 1, label: "Commander triages the alert" });
-    agentStart("commander", "commander", "Triage the alert, form hypotheses, dispatch specialists", 1);
-    let plan: TriagePlan;
-    try {
-      plan = await runAgent(ctx, {
-        agentId: "commander",
-        model: "smart",
-        system: COMMANDER_SYSTEM,
-        prompt: triagePrompt(ctxText, cfg.maxAssignments, precedentText),
-        tools: [],
-        final: { name: "submit_triage", description: "Submit the triage plan: situation, hypotheses and specialist assignments.", schema: TriagePlan },
-        maxSteps: 1,
-      });
-      emit({ type: "agent.finished", agentId: "commander", role: "commander", status: "done", summary: plan.situation, output: plan });
-    } catch (e) {
-      if (isAbortError(e)) throw e;
-      plan = defaultPlan(store);
-      emit({ type: "agent.finished", agentId: "commander", role: "commander", status: "failed", summary: "Triage failed — using default plan (all specialists).", error: errMsg(e) });
-    }
-    emit({
-      type: "hypotheses",
-      round: 1,
-      source: "triage",
-      board: {
-        assessment: plan.situation,
-        hypotheses: plan.hypotheses.map((h) => ({
-          id: h.id,
-          statement: h.statement,
-          root_cause_service: h.suspected_service,
-          category: h.category,
-          confidence: Math.round((1 / plan.hypotheses.length) * 100) / 100,
-          status: "plausible",
-          supporting_evidence: [],
-          contradicting_evidence: [],
-        })),
-        leading_id: plan.hypotheses[0].id,
-        open_questions: [],
-      },
-    });
-
-    // ---- 2. Investigate ---------------------------------------------------------
-    const allResults: SpecialistResult[] = [];
-    const investigate = async (assignments: TriagePlan["assignments"], round: number, hypotheses: Array<{ id: string; statement: string }>) => {
-      emit({ type: "phase", phase: "investigate", round, label: round === 1 ? "Specialists investigate in parallel" : "Follow-up investigation" });
-      const merged = new Map<SpecialistRole, { objective: string; focus: string[] }>();
-      for (const a of assignments.slice(0, cfg.maxAssignments)) {
-        const prev = merged.get(a.agent);
-        merged.set(a.agent, prev ? { objective: `${prev.objective} Also: ${a.objective}`, focus: [...new Set([...prev.focus, ...a.focus_services])] } : { objective: a.objective, focus: a.focus_services });
-      }
-      const results = await Promise.all(
-        [...merged.entries()].map(async ([agent, a]): Promise<SpecialistResult> => {
-          const agentId = round === 1 ? agent : `${agent}-r${round}`;
-          agentStart(agentId, agent, a.objective, round);
-          try {
-            const report = await runAgent(ctx, {
-              agentId,
-              model: "fast",
-              system: specialistSystem(agent),
-              prompt: specialistPrompt(ctxText, a.objective, a.focus, hypotheses, cfg.specialistSteps),
-              tools: TOOLSETS[agent],
-              final: { name: "submit_findings", description: "Submit verified findings with evidence refs.", schema: FindingsReport },
-              maxSteps: cfg.specialistSteps,
-            });
-            emit({ type: "agent.finished", agentId, role: agent, status: "done", summary: report.summary, output: report });
-            return { agent, round, report };
-          } catch (e) {
-            if (isAbortError(e)) throw e;
-            emit({ type: "agent.finished", agentId, role: agent, status: "failed", summary: "Investigation failed", error: errMsg(e) });
-            return { agent, round, error: errMsg(e) };
-          } finally {
-            countTools();
-          }
-        }),
-      );
-      allResults.push(...results);
-      return results;
-    };
-
-    const findingsFor = (results: SpecialistResult[]) =>
-      results.map((r) => ({
-        agent: r.round > 1 ? `${r.agent} (round ${r.round})` : r.agent,
-        summary: r.report?.summary ?? "",
-        findings: r.report ? annotateFindings(store, r.report.findings) : [],
-        error: r.error,
-      }));
-
-    await investigate(plan.assignments, 1, plan.hypotheses);
-    if (allResults.every((r) => r.error)) throw new Error(`All specialists failed: ${allResults[0]?.error ?? "unknown error"}`);
-
-    // ---- 3. Synthesize + 4. Challenge (up to N rounds) --------------------------
-    let board: HypothesisBoard | undefined;
-    let verdict: SkepticVerdict | undefined;
-    for (let round = 1; round <= cfg.rounds; round++) {
-      emit({ type: "phase", phase: "synthesize", round, label: "Commander weighs the evidence" });
-      const synthId = round === 1 ? "commander-synthesis" : `commander-synthesis-r${round}`;
-      agentStart(synthId, "commander", "Rank hypotheses against the evidence", round);
-      try {
-        board = normalizeBoard(
-          await runAgent(ctx, {
-            agentId: synthId,
+    for (;;) {
+      switch (cp.step) {
+        // ---- 1. Triage ------------------------------------------------------------
+        case "triage": {
+          phase("triage", { type: "phase", phase: "triage", round: 1, label: "Commander triages the alert" });
+          const r = await agent<TriagePlan>("commander", "commander", "Triage the alert, form hypotheses, dispatch specialists", 1, {
             model: "smart",
             system: COMMANDER_SYSTEM,
-            prompt: synthesisPrompt(ctxText, findingsFor(allResults), board ?? plan, verdict),
+            prompt: triagePrompt(ctxText, cfg.maxAssignments, precedentText()),
+            tools: [],
+            final: { name: "submit_triage", description: "Submit the triage plan: situation, hypotheses and specialist assignments.", schema: TriagePlan },
+            maxSteps: 1,
+          });
+          const plan = r.output ?? defaultPlan(store);
+          if (r.output) emit({ type: "agent.finished", agentId: "commander", role: "commander", status: "done", summary: plan.situation, output: plan });
+          else emit({ type: "agent.finished", agentId: "commander", role: "commander", status: "failed", summary: "Triage failed — using default plan (all specialists).", error: r.error });
+          emit({
+            type: "hypotheses",
+            round: 1,
+            source: "triage",
+            board: {
+              assessment: plan.situation,
+              hypotheses: plan.hypotheses.map((h) => ({
+                id: h.id,
+                statement: h.statement,
+                root_cause_service: h.suspected_service,
+                category: h.category,
+                confidence: Math.round((1 / plan.hypotheses.length) * 100) / 100,
+                status: "plausible",
+                supporting_evidence: [],
+                contradicting_evidence: [],
+              })),
+              leading_id: plan.hypotheses[0].id,
+              open_questions: [],
+            },
+          });
+          cp.plan = plan;
+          cp.investigate = { round: 1, assignments: mergeAssignments(plan.assignments), hypotheses: plan.hypotheses.map((h) => ({ id: h.id, statement: h.statement })) };
+          cp.step = "investigate";
+          break;
+        }
+
+        // ---- 2. Investigate (specialists in parallel) -----------------------------
+        case "investigate": {
+          const inv = cp.investigate!;
+          phase(`investigate:${inv.round}`, { type: "phase", phase: "investigate", round: inv.round, label: inv.round === 1 ? "Specialists investigate in parallel" : "Follow-up investigation" });
+          const pending = inv.assignments.filter((a) => !cp.results.some((r) => r.agent === a.agent && r.round === inv.round));
+          await all(
+            pending.map((a) => async () => {
+              const id = inv.round === 1 ? a.agent : `${a.agent}-r${inv.round}`;
+              const r = await agent<FindingsReport>(id, a.agent, a.objective, inv.round, {
+                model: "fast",
+                system: specialistSystem(a.agent),
+                prompt: specialistPrompt(ctxText, a.objective, a.focus, inv.hypotheses, cfg.specialistSteps),
+                tools: TOOLSETS[a.agent],
+                final: { name: "submit_findings", description: "Submit verified findings with evidence refs.", schema: FindingsReport },
+                maxSteps: cfg.specialistSteps,
+              });
+              if (r.output) {
+                emit({ type: "agent.finished", agentId: id, role: a.agent, status: "done", summary: r.output.summary, output: r.output });
+                cp.results.push({ agent: a.agent, round: inv.round, report: r.output });
+              } else {
+                emit({ type: "agent.finished", agentId: id, role: a.agent, status: "failed", summary: "Investigation failed", error: r.error });
+                cp.results.push({ agent: a.agent, round: inv.round, error: r.error });
+              }
+            }),
+          );
+          if (inv.round === 1 && cp.results.every((r) => r.error)) throw new Error(`All specialists failed: ${cp.results[0]?.error ?? "unknown error"}`);
+          cp.round = inv.round;
+          cp.step = "synthesize";
+          break;
+        }
+
+        // ---- 3. Synthesize ---------------------------------------------------------
+        case "synthesize": {
+          const round = cp.round;
+          phase(`synthesize:${round}`, { type: "phase", phase: "synthesize", round, label: "Commander weighs the evidence" });
+          const synthId = round === 1 ? "commander-synthesis" : `commander-synthesis-r${round}`;
+          const r = await agent<HypothesisBoard>(synthId, "commander", "Rank hypotheses against the evidence", round, {
+            model: "smart",
+            system: COMMANDER_SYSTEM,
+            prompt: synthesisPrompt(ctxText, findingsFor(cp.results), cp.board ?? cp.plan!, cp.verdict),
             tools: [],
             final: { name: "submit_hypotheses", description: "Submit the updated hypothesis board.", schema: HypothesisBoard },
             maxSteps: 1,
-          }),
-        );
-        emit({ type: "agent.finished", agentId: synthId, role: "commander", status: "done", summary: board.assessment, output: board });
-        emit({ type: "hypotheses", round, source: "synthesis", board });
-      } catch (e) {
-        if (isAbortError(e)) throw e;
-        emit({ type: "agent.finished", agentId: synthId, role: "commander", status: "failed", summary: "Synthesis failed", error: errMsg(e) });
-        if (!board) throw new Error(`Commander could not synthesise findings: ${errMsg(e)}`);
-        break;
-      }
+          });
+          if (r.output) {
+            cp.board = normalizeBoard(r.output);
+            emit({ type: "agent.finished", agentId: synthId, role: "commander", status: "done", summary: cp.board.assessment, output: cp.board });
+            emit({ type: "hypotheses", round, source: "synthesis", board: cp.board });
+            cp.step = budget.shouldWrapUp(70_000, 7) ? "finalize" : "challenge";
+          } else {
+            emit({ type: "agent.finished", agentId: synthId, role: "commander", status: "failed", summary: "Synthesis failed", error: r.error });
+            if (!cp.board) throw new Error(`Commander could not synthesise findings: ${r.error}`);
+            cp.step = "finalize";
+          }
+          break;
+        }
 
-      if (budget.shouldWrapUp(70_000, 7)) break;
-      emit({ type: "phase", phase: "challenge", round, label: "Skeptic tries to falsify the leading hypothesis" });
-      const skId = round === 1 ? "skeptic" : `skeptic-r${round}`;
-      agentStart(skId, "skeptic", `Falsify ${board.leading_id}`, round);
-      try {
-        verdict = await runAgent(ctx, {
-          agentId: skId,
-          model: "smart",
-          system: SKEPTIC_SYSTEM,
-          prompt: skepticPrompt(ctxText, board, cfg.skepticSteps),
-          tools: ALL_TOOLS,
-          final: { name: "submit_verdict", description: "Submit your verdict on the leading hypothesis.", schema: SkepticVerdict },
-          maxSteps: cfg.skepticSteps,
-        });
-        emit({ type: "agent.finished", agentId: skId, role: "skeptic", status: "done", summary: `${verdict.verdict}: ${verdict.reasoning}`, output: verdict });
-        emit({ type: "verdict", round, hypothesisId: board.leading_id, verdict });
-      } catch (e) {
-        if (isAbortError(e)) throw e;
-        emit({ type: "agent.finished", agentId: skId, role: "skeptic", status: "failed", summary: "Skeptic review failed", error: errMsg(e) });
-        break;
-      } finally {
-        countTools();
-      }
+        // ---- 4. Challenge (skeptic) -------------------------------------------------
+        case "challenge": {
+          const round = cp.round;
+          const board = cp.board!;
+          phase(`challenge:${round}`, { type: "phase", phase: "challenge", round, label: "Skeptic tries to falsify the leading hypothesis" });
+          const skId = round === 1 ? "skeptic" : `skeptic-r${round}`;
+          const r = await agent<SkepticVerdict>(skId, "skeptic", `Falsify ${board.leading_id}`, round, {
+            model: "smart",
+            system: SKEPTIC_SYSTEM,
+            prompt: skepticPrompt(ctxText, board, cfg.skepticSteps),
+            tools: ALL_TOOLS,
+            final: { name: "submit_verdict", description: "Submit your verdict on the leading hypothesis.", schema: SkepticVerdict },
+            maxSteps: cfg.skepticSteps,
+          });
+          if (!r.output) {
+            emit({ type: "agent.finished", agentId: skId, role: "skeptic", status: "failed", summary: "Skeptic review failed", error: r.error });
+            cp.step = "finalize";
+            break;
+          }
+          cp.verdict = r.output;
+          emit({ type: "agent.finished", agentId: skId, role: "skeptic", status: "done", summary: `${r.output.verdict}: ${r.output.reasoning}`, output: r.output });
+          emit({ type: "verdict", round, hypothesisId: board.leading_id, verdict: r.output });
+          cp.step = r.output.verdict === "confirmed" || round === cfg.rounds || budget.shouldWrapUp(110_000, 16) ? "finalize" : "followup";
+          break;
+        }
 
-      if (verdict.verdict === "confirmed" || round === cfg.rounds || budget.shouldWrapUp(110_000, 16)) break;
+        // ---- 4b. Follow-up plan driven by the skeptic's objections ------------------
+        case "followup": {
+          const round = cp.round;
+          const board = cp.board!;
+          const fuId = `commander-followup-r${round + 1}`;
+          const r = await agent<FollowUpPlan>(fuId, "commander", "Plan follow-up to resolve the skeptic's objections", round + 1, {
+            model: "smart",
+            system: COMMANDER_SYSTEM,
+            prompt: followUpPrompt(ctxText, board, cp.verdict!),
+            tools: [],
+            final: { name: "submit_followup", description: "Submit the follow-up assignments.", schema: FollowUpPlan },
+            maxSteps: 1,
+          });
+          if (!r.output) {
+            emit({ type: "agent.finished", agentId: fuId, role: "commander", status: "failed", summary: "Follow-up planning failed", error: r.error });
+            cp.step = "finalize";
+            break;
+          }
+          emit({ type: "agent.finished", agentId: fuId, role: "commander", status: "done", summary: r.output.rationale, output: r.output });
+          cp.investigate = { round: round + 1, assignments: mergeAssignments(r.output.assignments), hypotheses: board.hypotheses.map((h) => ({ id: h.id, statement: h.statement })) };
+          cp.step = "investigate";
+          break;
+        }
 
-      // Follow-up round driven by the skeptic's objections.
-      const fuId = `commander-followup-r${round + 1}`;
-      agentStart(fuId, "commander", "Plan follow-up to resolve the skeptic's objections", round + 1);
-      let followUp: FollowUpPlan;
-      try {
-        followUp = await runAgent(ctx, {
-          agentId: fuId,
-          model: "smart",
-          system: COMMANDER_SYSTEM,
-          prompt: followUpPrompt(ctxText, board, verdict),
-          tools: [],
-          final: { name: "submit_followup", description: "Submit the follow-up assignments.", schema: FollowUpPlan },
-          maxSteps: 1,
-        });
-        emit({ type: "agent.finished", agentId: fuId, role: "commander", status: "done", summary: followUp.rationale, output: followUp });
-      } catch (e) {
-        if (isAbortError(e)) throw e;
-        emit({ type: "agent.finished", agentId: fuId, role: "commander", status: "failed", summary: "Follow-up planning failed", error: errMsg(e) });
-        break;
+        // ---- 5. Report + remediation (in parallel), then verification ---------------
+        case "finalize": {
+          if (!cp.board) throw new Error("No hypothesis board was produced");
+          const board = cp.board;
+          phase("finalize", { type: "phase", phase: "report", round: 1, label: "Scribe writes the report · Responder tests fixes in the digital twin" });
+          const changesLine = store.changes.map((c) => `${c.id} ${c.kind} ${c.service} ${store.fmt(c.ts)} "${c.summary}"`).join("; ");
+          const jobs: Array<() => Promise<void>> = [];
+          if (!cp.finalize.report)
+            jobs.push(async () => {
+              const r = await agent<IncidentReport>("scribe", "scribe", "Write the incident report and postmortem draft", 1, {
+                model: "smart",
+                system: SCRIBE_SYSTEM,
+                prompt: scribePrompt(
+                  ctxText,
+                  board,
+                  cp.verdict,
+                  cp.results.filter((x) => x.report).map((x) => ({ agent: x.agent, summary: x.report!.summary, findings: x.report!.findings })),
+                  changesLine,
+                ),
+                tools: [],
+                final: { name: "submit_report", description: "Submit the incident report.", schema: IncidentReport },
+                maxSteps: 1,
+              });
+              if (r.output) {
+                emit({ type: "agent.finished", agentId: "scribe", role: "scribe", status: "done", summary: r.output.summary, output: r.output });
+                cp.finalize.report = r.output;
+              } else {
+                emit({ type: "agent.finished", agentId: "scribe", role: "scribe", status: "failed", summary: "Scribe failed — deterministic report generated from the hypothesis board.", error: r.error });
+                cp.finalize.report = fallbackReport(store, board, cp.verdict, cp.results.flatMap((x) => x.report?.findings ?? []));
+                cp.finalize.reportDegraded = true;
+              }
+            });
+          if (!cp.finalize.remediation)
+            jobs.push(async () => {
+              const r = await agent<RemediationPlan>("responder", "responder", "Propose fixes and test them in the digital twin", 1, {
+                model: "smart",
+                system: RESPONDER_SYSTEM,
+                prompt: responderPrompt(ctxText, board, cp.verdict, changesLine, precedentText(), cfg.responderSteps),
+                tools: [dryRunRemediation, listChanges, getChange],
+                final: { name: "submit_remediation", description: "Submit the remediation plan.", schema: RemediationPlan },
+                maxSteps: cfg.responderSteps,
+              });
+              if (r.output) {
+                emit({ type: "agent.finished", agentId: "responder", role: "responder", status: "done", summary: r.output.summary, output: r.output });
+                cp.finalize.remediation = verifyPlan(store, r.output, false);
+              } else {
+                emit({ type: "agent.finished", agentId: "responder", role: "responder", status: "failed", summary: "Responder failed — candidate fixes generated from the leading hypothesis and tested by code.", error: r.error });
+                cp.finalize.remediation = verifyPlan(store, fallbackPlan(store, board), true);
+              }
+            });
+          await all(jobs);
+
+          const report = cp.finalize.report!;
+          const remediation = cp.finalize.remediation!;
+          const degraded = Boolean(cp.finalize.reportDegraded);
+          emit({ type: "remediation", ...remediation });
+          const verification = verifyReport(store, report);
+          emit({
+            type: "report",
+            report,
+            markdown: reportToMarkdown(report, alert, verification, Date.now(), remediation),
+            verification,
+            evidence: evidenceIndex(store, report, board),
+            degraded,
+          });
+          if (input.memory) {
+            try {
+              const best = remediation.results[remediation.best];
+              const c = buildCase(store, input.runId, report, verification, best && best.outcome !== "invalid" ? best : undefined);
+              await input.memory.add(c);
+              emit({ type: "memory.stored", caseId: c.id, total: cp.searched + 1 });
+            } catch {
+              /* memory is best-effort */
+            }
+          }
+          stats.toolCalls = budget.toolCalls;
+          pushStats(true);
+          const status = degraded ? "degraded" : "completed";
+          emit({ type: "run.completed", status, durationMs: Date.now() - cp.startedAt, stats: { ...stats, toolCalls: budget.toolCalls } });
+          return status;
+        }
       }
-      await investigate(followUp.assignments, round + 1, board.hypotheses);
     }
-    if (!board) throw new Error("No hypothesis board was produced");
-
-    // ---- 5. Report + remediation (in parallel) ------------------------------------
-    emit({ type: "phase", phase: "report", round: 1, label: "Scribe writes the report · Responder tests fixes in the digital twin" });
-    const finalBoard = board;
-    const changesLine = store.changes.map((c) => `${c.id} ${c.kind} ${c.service} ${store.fmt(c.ts)} "${c.summary}"`).join("; ");
-    let degraded = false;
-
-    const writeReport = async (): Promise<IncidentReport> => {
-      agentStart("scribe", "scribe", "Write the incident report and postmortem draft", 1);
-      try {
-        const report = await runAgent(ctx, {
-          agentId: "scribe",
-          model: "smart",
-          system: SCRIBE_SYSTEM,
-          prompt: scribePrompt(
-            ctxText,
-            finalBoard,
-            verdict,
-            allResults.filter((r) => r.report).map((r) => ({ agent: r.agent, summary: r.report!.summary, findings: r.report!.findings })),
-            changesLine,
-          ),
-          tools: [],
-          final: { name: "submit_report", description: "Submit the incident report.", schema: IncidentReport },
-          maxSteps: 1,
-        });
-        emit({ type: "agent.finished", agentId: "scribe", role: "scribe", status: "done", summary: report.summary, output: report });
-        return report;
-      } catch (e) {
-        if (isAbortError(e)) throw e;
-        degraded = true;
-        emit({ type: "agent.finished", agentId: "scribe", role: "scribe", status: "failed", summary: "Scribe failed — deterministic report generated from the hypothesis board.", error: errMsg(e) });
-        return fallbackReport(store, finalBoard, verdict, allResults.flatMap((r) => r.report?.findings ?? []));
-      }
-    };
-
-    const planRemediation = async (): Promise<RemediationView> => {
-      agentStart("responder", "responder", "Propose fixes and test them in the digital twin", 1);
-      try {
-        const plan = await runAgent(ctx, {
-          agentId: "responder",
-          model: "smart",
-          system: RESPONDER_SYSTEM,
-          prompt: responderPrompt(ctxText, finalBoard, verdict, changesLine, precedentText, cfg.responderSteps),
-          tools: [dryRunRemediation, listChanges, getChange],
-          final: { name: "submit_remediation", description: "Submit the remediation plan.", schema: RemediationPlan },
-          maxSteps: cfg.responderSteps,
-        });
-        emit({ type: "agent.finished", agentId: "responder", role: "responder", status: "done", summary: plan.summary, output: plan });
-        return verifyPlan(store, plan, false);
-      } catch (e) {
-        if (isAbortError(e)) throw e;
-        emit({ type: "agent.finished", agentId: "responder", role: "responder", status: "failed", summary: "Responder failed — candidate fixes generated from the leading hypothesis and tested by code.", error: errMsg(e) });
-        return verifyPlan(store, fallbackPlan(store, finalBoard), true);
-      } finally {
-        countTools();
-      }
-    };
-
-    const [report, remediation] = await Promise.all([writeReport(), planRemediation()]);
-    emit({ type: "remediation", ...remediation });
-
-    const verification = verifyReport(store, report);
-    emit({
-      type: "report",
-      report,
-      markdown: reportToMarkdown(report, alert, verification, Date.now(), remediation),
-      verification,
-      evidence: evidenceIndex(store, report, board),
-      degraded,
-    });
-
-    if (input.memory) {
-      try {
-        const best = remediation.results[remediation.best];
-        const c = buildCase(store, input.runId, report, verification, best && best.outcome !== "invalid" ? best : undefined);
-        await input.memory.add(c);
-        emit({ type: "memory.stored", caseId: c.id, total: searched + 1 });
-      } catch {
-        /* memory is best-effort */
-      }
-    }
-    pushStats(true);
-    const status = degraded ? "degraded" : "completed";
-    emit({ type: "run.completed", status, durationMs: Date.now() - started, stats: { ...stats, toolCalls: Math.max(toolsUsed, budget.toolCalls) } });
-    return status;
   } catch (e) {
+    if (e instanceof Suspend) {
+      cp.slices++;
+      cp.budget = { llmCalls: budget.llmCalls, toolCalls: budget.toolCalls };
+      stats.toolCalls = budget.toolCalls;
+      pushStats(true);
+      input.onCheckpoint?.(structuredClone(cp));
+      return "suspended";
+    }
     stats.toolCalls = budget.toolCalls;
     emit({ type: "run.failed", error: isAbortError(e) ? "Run cancelled" : errMsg(e), stats });
     return "failed";

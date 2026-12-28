@@ -74,6 +74,7 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
   const [apiKey, setApiKey] = useState("");
   const [mode, setMode] = useState<RunMode>("standard");
   const [memoryOn, setMemoryOn] = useState(true);
+  const [slices, setSlices] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const replayTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -152,6 +153,7 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
     const ac = new AbortController();
     abortRef.current = ac;
     let received = false;
+    setSlices(0);
     try {
       await streamRun(
         { ...body, mode, memory: memoryOn, ...(apiKey ? { apiKey } : {}) },
@@ -160,6 +162,7 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
           dispatch({ type: "event", event });
         },
         ac.signal,
+        setSlices,
       );
     } catch (e) {
       if (ac.signal.aborted) return;
@@ -223,7 +226,7 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
       </header>
 
       {view === "run" ? (
-        <RunView key={run.runId ?? "live"} state={run} events={events} replay={replay} initialRef={deepRef} onStop={() => abortRef.current?.abort()} onReset={reset} />
+        <RunView key={run.runId ?? "live"} state={run} events={events} replay={replay} slices={replay ? 0 : slices} initialRef={deepRef} onStop={() => abortRef.current?.abort()} onReset={reset} />
       ) : (
         <main className="mx-auto w-full max-w-[1240px] px-5 pb-24 sm:px-8">
           {/* Hero */}

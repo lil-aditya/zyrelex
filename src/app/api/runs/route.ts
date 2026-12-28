@@ -1,10 +1,9 @@
 import { connection } from "next/server";
 import { z } from "zod";
-import { buildLLMClient, serverLLMConfigured } from "@/lib/llm/config";
-import type { RunEvent, RunSource } from "@/lib/orchestrator/events";
-import { runInvestigation } from "@/lib/orchestrator/run";
-import { serverMemory } from "@/lib/server/memory";
+import { serverLLMConfigured } from "@/lib/llm/config";
+import type { RunSource } from "@/lib/orchestrator/events";
 import { checkRateLimit, getRunStore } from "@/lib/server/run-store";
+import { streamInvestigation } from "@/lib/server/stream-investigation";
 import { getScenario, runScenario } from "@/lib/sim/scenarios";
 import type { TelemetryBundle } from "@/lib/sim/types";
 import { bundleFromRawLogs, bundleFromUpload } from "@/lib/telemetry/ingest";
@@ -75,79 +74,14 @@ export async function POST(req: Request) {
     if (!daily.ok) return json(429, { error: "The demo's shared LLM quota for today is used up. Paste your own free Gemini key in Settings, or watch a recorded run." });
   }
 
-  const runId = crypto.randomUUID().slice(0, 8);
-  const abort = new AbortController();
-  req.signal.addEventListener("abort", () => abort.abort(), { once: true });
-  const maxDurationMs = Math.min(285, Number(process.env.RUN_MAX_SECONDS ?? 270)) * 1000;
-  const events: RunEvent[] = [];
-  const encoder = new TextEncoder();
-
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let closed = false;
-      const send = (chunk: string) => {
-        if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(chunk));
-        } catch {
-          closed = true;
-        }
-      };
-      const heartbeat = setInterval(() => send(`: keep-alive ${Date.now()}\n\n`), 10_000);
-      let status = "failed";
-      try {
-        status = await runInvestigation({
-          runId,
-          bundle,
-          source,
-          mode: parsed.mode,
-          signal: abort.signal,
-          maxDurationMs,
-          makeLLM: (hooks, deadline) => buildLLMClient({ byokKey: parsed.apiKey }, { hooks, deadline }),
-          ...(parsed.memory ? { memory: serverMemory() } : {}),
-          emit: (event) => {
-            events.push(event);
-            send(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`);
-          },
-        });
-      } finally {
-        clearInterval(heartbeat);
-        // Persist for sharing / replay (never includes the visitor's API key).
-        const report = events.find((e) => e.type === "report");
-        const done = events.find((e) => e.type === "run.completed");
-        try {
-          await getRunStore().save({
-            id: runId,
-            createdAt: Date.now(),
-            title: source.title,
-            ...(source.kind === "scenario" ? { scenarioId: source.scenarioId, seed: source.seed } : {}),
-            status,
-            ...(report?.type === "report" ? { rootCause: `${report.report.root_cause.service} · ${report.report.root_cause.category}` } : {}),
-            ...(done?.type === "run.completed" ? { durationMs: done.durationMs } : {}),
-            events,
-          });
-        } catch {
-          /* persistence is best-effort */
-        }
-        if (!closed) {
-          closed = true;
-          controller.close();
-        }
-      }
-    },
-    cancel() {
-      abort.abort();
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-cache, no-transform",
-      connection: "keep-alive",
-      "x-accel-buffering": "no",
-      "x-run-id": runId,
-    },
+  return streamInvestigation({
+    runId: crypto.randomUUID().slice(0, 8),
+    bundle,
+    source,
+    mode: parsed.mode,
+    memoryOn: parsed.memory,
+    ...(parsed.apiKey ? { apiKey: parsed.apiKey } : {}),
+    signal: req.signal,
   });
 }
 

@@ -42,7 +42,31 @@ export interface AgentContext {
   /** Run-wide cache of tool results, shared by every agent. */
   cache?: Map<string, ToolOutput>;
   onCacheHit?: () => void;
+  /** Present when the run executes in time slices (see orchestrator checkpoints). */
+  slice?: SliceControl;
 }
+
+/**
+ * Time-slice control. Agents stop *starting* model calls once `shouldYield()`
+ * says so, and `signal` aborts calls still in flight when the slice's hard
+ * deadline passes; either way the agent returns a snapshot to resume from.
+ */
+export interface SliceControl {
+  shouldYield(): boolean;
+  signal: AbortSignal;
+  /** Called after each completed model call (progress guarantee per slice). */
+  onCall(): void;
+}
+
+/** Everything needed to continue an agent where it stopped: plain JSON. */
+export interface AgentSnapshot {
+  messages: ChatMessage[];
+  step: number;
+  repairs: number;
+  nudges: number;
+}
+
+export type AgentRun<T> = { done: true; output: T } | { done: false; snapshot: AgentSnapshot };
 
 /** JSON with sorted keys, so argument order doesn't defeat the cache. */
 function stableJson(v: unknown): string {
@@ -81,27 +105,49 @@ export class AgentError extends Error {}
  * are zod-validated, with up to two repair rounds.
  */
 export async function runAgent<S extends z.ZodType>(ctx: AgentContext, opts: AgentOptions<S>): Promise<z.infer<S>> {
+  const r = await runAgentResumable(ctx, opts);
+  if (!r.done) throw new AgentError(`${opts.agentId} was suspended outside a sliced run`);
+  return r.output;
+}
+
+/**
+ * The same loop, resumable: between steps (and when a slice's hard deadline
+ * aborts an in-flight call) it returns a snapshot instead of an output. The
+ * snapshot is the conversation so far, so resuming replays nothing and loses
+ * at most the one call that was cut off.
+ */
+export async function runAgentResumable<S extends z.ZodType>(ctx: AgentContext, opts: AgentOptions<S>, from?: AgentSnapshot): Promise<AgentRun<z.infer<S>>> {
   const toolSpecs = opts.tools.map((t) => zodToToolSpec(t.name, t.description, t.schema));
   const finalSpec = zodToToolSpec(opts.final.name, opts.final.description, opts.final.schema);
-  const messages: ChatMessage[] = [{ role: "user", text: opts.prompt }];
-  let repairs = 0;
-  let nudges = 0;
+  const messages: ChatMessage[] = from ? [...from.messages] : [{ role: "user", text: opts.prompt }];
+  let repairs = from?.repairs ?? 0;
+  let nudges = from?.nudges ?? 0;
+  const suspend = (step: number): AgentRun<z.infer<S>> => ({ done: false, snapshot: { messages, step, repairs, nudges } });
 
-  for (let step = 1; step <= opts.maxSteps + 4; step++) {
+  for (let step = from?.step ?? 1; step <= opts.maxSteps + 4; step++) {
+    if (ctx.slice?.shouldYield()) return suspend(step);
     if (ctx.budget.llmExhausted && step > 1) throw new AgentError("LLM budget exhausted before the agent submitted");
     const force = step >= opts.maxSteps || ctx.budget.shouldWrapUp() || opts.tools.length === 0;
-    const res = await ctx.llm.generate(
-      opts.model,
-      {
-        system: opts.system,
-        messages,
-        tools: force ? [finalSpec] : [...toolSpecs, finalSpec],
-        toolChoice: force ? { name: opts.final.name } : "auto",
-        temperature: opts.temperature ?? 0.2,
-        signal: ctx.signal,
-      },
-      opts.agentId,
-    );
+    let res;
+    try {
+      res = await ctx.llm.generate(
+        opts.model,
+        {
+          system: opts.system,
+          messages,
+          tools: force ? [finalSpec] : [...toolSpecs, finalSpec],
+          toolChoice: force ? { name: opts.final.name } : "auto",
+          temperature: opts.temperature ?? 0.2,
+          signal: ctx.slice ? AbortSignal.any([ctx.signal, ctx.slice.signal]) : ctx.signal,
+        },
+        opts.agentId,
+      );
+    } catch (e) {
+      // The slice ran out mid-call (not a user cancel): resume this step later.
+      if (ctx.slice?.signal.aborted && !ctx.signal.aborted) return suspend(step);
+      throw e;
+    }
+    ctx.slice?.onCall();
     if (res.text) ctx.emit({ type: "agent.thought", agentId: opts.agentId, text: res.text.slice(0, 900) });
     messages.push({ role: "assistant", ...(res.text ? { text: res.text } : {}), toolCalls: res.toolCalls, ...(res.raw ? { raw: res.raw } : {}) });
 
@@ -191,7 +237,7 @@ export async function runAgent<S extends z.ZodType>(ctx: AgentContext, opts: Age
       results.push({ callId: call.id, name: call.name, content });
     }
 
-    if (output !== undefined) return output;
+    if (output !== undefined) return { done: true, output };
     messages.push({ role: "tool", results });
   }
   throw new AgentError(`${opts.agentId} did not submit ${opts.final.name} within its step limit`);
