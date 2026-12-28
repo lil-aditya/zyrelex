@@ -4,6 +4,7 @@ import { cleanArgs, formatZodError, zodToToolSpec } from "../llm/schema";
 import type { ChatMessage, ModelRole } from "../llm/types";
 import type { RunEventBody } from "../orchestrator/events";
 import type { TelemetryStore } from "../telemetry/store";
+import { quarantine } from "../guardrails/injection";
 import { ToolInputError, type ToolDef, type ToolOutput } from "../tools/types";
 
 export type Emit = (event: RunEventBody) => void;
@@ -208,6 +209,12 @@ export async function runAgentResumable<S extends z.ZodType>(ctx: AgentContext, 
           } else {
             ctx.budget.toolCalls++;
             out = tool.run(args.data, ctx.store);
+            // Telemetry is untrusted: text addressed to AI agents is withheld before any model sees it.
+            const q = quarantine(out.content);
+            if (q.hits.length) {
+              out = { ...out, content: { ...q.value, guardrail: `${q.hits.length} text field(s) were withheld as possible prompt injection; the refs are kept so you can cite them as tampering evidence.` } };
+              ctx.emit({ type: "guardrail.injection", agentId: opts.agentId, tool: tool.name, hits: q.hits });
+            }
             ctx.cache?.set(key, out);
           }
           content = out.content;

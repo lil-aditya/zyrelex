@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import type { EvidenceItem } from "@/lib/telemetry/store";
+import { scanText } from "@/lib/guardrails/injection";
 import { MetricChart } from "./MetricChart";
 import { btn, cx, fmtTime, label } from "./ui";
 
@@ -38,6 +39,12 @@ export function EvidenceDrawer({ item, refId, alertAt, loading, onClose }: { ite
         <div className="px-6 py-5">
           {!item && loading && <p className="animate-pulse text-[13px] text-ink-2">Loading evidence…</p>}
           {!item && !loading && <p className="text-[13px] text-ink-2">This evidence isn&rsquo;t available here. Uploaded telemetry is not stored on the server, or the reference does not exist.</p>}
+
+          {item && (item.kind === "log" || item.kind === "change") && scanText(item.kind === "log" ? item.message : [item.summary, item.diff ?? "", ...Object.values(item.details)].join(" ")).length > 0 && (
+            <p className="mb-5 rounded-[5px] border border-crit/30 bg-crit/[0.05] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-crit">
+              This text addresses AI agents or dictates a conclusion. WarRoom withheld it from the models as a possible prompt injection; it is shown here so a human can judge it.
+            </p>
+          )}
 
           {item?.kind === "metric" && (
             <div className="space-y-5">

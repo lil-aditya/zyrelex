@@ -1,4 +1,5 @@
 import type { HypothesisBoard, IncidentReport, RemediationPlan, SkepticVerdict } from "../agents/schemas";
+import type { InjectionHit } from "../guardrails/injection";
 import type { MemoryMatch } from "../memory/cases";
 import type { DryRunResult } from "../remediation/twin";
 import type { Severity } from "../sim/types";
@@ -97,6 +98,7 @@ type Body =
   | { type: "agent.finished"; agentId: string; role: AgentRole; status: "done" | "failed"; summary: string; output?: unknown; error?: string }
   | { type: "hypotheses"; round: number; source: "triage" | "synthesis"; board: HypothesisBoard }
   | { type: "verdict"; round: number; hypothesisId: string; verdict: SkepticVerdict }
+  | { type: "guardrail.injection"; agentId: string; tool: string; hits: InjectionHit[] }
   | { type: "memory.recalled"; searched: number; matches: MemoryMatch[] }
   | { type: "memory.stored"; caseId: string; total: number }
   | ({ type: "remediation" } & RemediationView)

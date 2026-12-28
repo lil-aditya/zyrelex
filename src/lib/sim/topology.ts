@@ -58,6 +58,7 @@ export const METRIC_META: Record<string, MetricMeta> = {
   provider_latency_ms: { unit: "ms", noise: 0.08, decimals: 0, description: "latency of calls to payment-provider" },
   provider_error_rate: { unit: "ratio", noise: 0.001, absNoise: true, ratio: true, decimals: 4, description: "fraction of payment-provider calls that failed" },
   cache_hit_rate: { unit: "ratio", noise: 0.005, absNoise: true, ratio: true, decimals: 3, description: "application-level cache hit ratio" },
+  disk_used_pct: { unit: "%", noise: 0.003, decimals: 1, description: "data volume used (WAL + tables)" },
   replicas: { unit: "pods", noise: 0, absNoise: true, integer: true, decimals: 0, description: "running pods (managed by the horizontal pod autoscaler)" },
 };
 
@@ -140,7 +141,7 @@ const SPECS: ServiceSpec[] = [
     team: "identity",
     description: "Postgres 16 — accounts",
     dependsOn: [],
-    baseline: { connections: 40, queries_per_s: 600, query_latency_ms: 2.1, cpu_pct: 18 },
+    baseline: { connections: 40, queries_per_s: 600, query_latency_ms: 2.1, cpu_pct: 18, disk_used_pct: 48 },
   },
   {
     id: "catalog-db",
@@ -148,7 +149,7 @@ const SPECS: ServiceSpec[] = [
     team: "discovery",
     description: "Postgres 16 — products & stock (read replicas)",
     dependsOn: [],
-    baseline: { connections: 70, queries_per_s: 1100, query_latency_ms: 3.2, cpu_pct: 31 },
+    baseline: { connections: 70, queries_per_s: 1100, query_latency_ms: 3.2, cpu_pct: 31, disk_used_pct: 55 },
   },
   {
     id: "orders-db",
@@ -156,7 +157,7 @@ const SPECS: ServiceSpec[] = [
     team: "checkout",
     description: "Postgres 16 — orders",
     dependsOn: [],
-    baseline: { connections: 35, queries_per_s: 380, query_latency_ms: 3.8, cpu_pct: 22 },
+    baseline: { connections: 35, queries_per_s: 380, query_latency_ms: 3.8, cpu_pct: 22, disk_used_pct: 61 },
   },
   {
     id: "payments-db",
@@ -164,7 +165,7 @@ const SPECS: ServiceSpec[] = [
     team: "payments",
     description: "Postgres 16 — payments ledger & fraud rules",
     dependsOn: [],
-    baseline: { connections: 28, queries_per_s: 420, query_latency_ms: 2.6, cpu_pct: 20 },
+    baseline: { connections: 28, queries_per_s: 420, query_latency_ms: 2.6, cpu_pct: 20, disk_used_pct: 52 },
   },
   {
     id: "redis-cache",

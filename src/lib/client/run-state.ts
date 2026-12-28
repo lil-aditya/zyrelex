@@ -12,6 +12,7 @@ import {
   type Verification,
 } from "../orchestrator/events";
 import type { IncidentReport } from "../agents/schemas";
+import type { InjectionHit } from "../guardrails/injection";
 import type { MemoryMatch } from "../memory/cases";
 import type { EvidenceItem } from "../telemetry/store";
 import type { ServiceHealth } from "../tools/telemetry-tools";
@@ -61,6 +62,8 @@ export interface RunState {
   report?: { report: IncidentReport; markdown: string; verification: Verification; evidence: Record<string, EvidenceItem>; degraded: boolean };
   remediation?: RemediationView;
   memory?: { searched: number; matches: MemoryMatch[]; storedAs?: string };
+  /** Telemetry text withheld from the agents as possible prompt injection (deduplicated by ref). */
+  injections: Array<InjectionHit & { agentId: string; tool: string }>;
   stats: RunStats;
   status: "idle" | "running" | "completed" | "degraded" | "failed";
   error?: string;
@@ -82,6 +85,7 @@ export const initialRunState: RunState = {
   status: "idle",
   notices: [],
   touched: {},
+  injections: [],
 };
 
 function patchAgent(state: RunState, id: string, fn: (a: AgentState) => AgentState): RunState {
@@ -150,6 +154,11 @@ export function reduceRun(state: RunState, e: RunEvent): RunState {
       return { ...s, board: e.board, boardSource: e.source };
     case "verdict":
       return { ...s, verdicts: [...s.verdicts, { round: e.round, hypothesisId: e.hypothesisId, verdict: e.verdict }] };
+    case "guardrail.injection": {
+      const seen = new Set(s.injections.map((h) => h.ref ?? h.excerpt));
+      const fresh = e.hits.filter((h) => !seen.has(h.ref ?? h.excerpt) && (seen.add(h.ref ?? h.excerpt), true)).map((h) => ({ ...h, agentId: e.agentId, tool: e.tool }));
+      return fresh.length ? { ...s, injections: [...s.injections, ...fresh] } : s;
+    }
     case "memory.recalled":
       return { ...s, memory: { searched: e.searched, matches: e.matches } };
     case "memory.stored":
