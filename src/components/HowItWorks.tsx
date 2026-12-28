@@ -16,7 +16,10 @@ const GUARDRAILS = [
   ["Causality is computed", "The first sustained anomaly comes from median/MAD statistics, not from the model, so a cause that follows its effect is caught."],
   ["Fixes are tested, not trusted", "The twin re-simulates the incident from the same seed with the action applied, and code classifies the result: resolves, temporary, partial, no effect or worse."],
   ["Policy as code", "Deterministic rules decide whether an action needs no approval, one approval or an escalation (re-enabling a revoked secret goes to security), or is denied."],
-  ["Incident memory", "Verified incidents are remembered by telemetry fingerprint. Precedents reach the agents as hypotheses to test, never as citable evidence."],
+  ["Incident memory", "Verified incidents are remembered by telemetry fingerprint. Precedents reach the agents as hypotheses to test, never as citable evidence. On-call can confirm or reject a diagnosis; rejected ones are never recalled."],
+  ["Telemetry is untrusted", "Text in logs or change notes that addresses AI agents or dictates a conclusion is withheld before any model sees it and flagged. Zero false positives on 120k lines of ordinary telemetry."],
+  ["Runs survive time limits", "Each request runs one time slice, then hands the browser a compressed, signed checkpoint of the whole investigation; the run resumes in a fresh invocation. No shared storage needed."],
+  ["A human signs off", "Nothing is executed for real. Approving a fix runs it in the twin with the sign-off policy requires, and the service map shows the platform afterwards."],
   ["Resilient model layer", "Per-model rate limits, retries that honour Retry-After, quota-aware failover across models and providers, and a circuit breaker."],
   ["Budgets and fallbacks", "Hard caps on model calls, tool calls and wall-clock time. A failed agent is skipped or replaced by code: a default plan, a report built from the board, fixes derived from the leading hypothesis."],
   ["Graded against ground truth", "Every scenario knows its real cause, so accuracy, evidence recall and fix success are measured by `npm run eval`, not judged by another model."],
@@ -29,7 +32,7 @@ export function HowItWorks() {
         <h2 className="font-serif text-[32px] font-[420] leading-[1.1] tracking-[-0.015em] text-ink lg:col-span-5">How an investigation runs</h2>
         <p className="max-w-[58ch] text-[14.5px] leading-relaxed text-ink-2 lg:col-span-7 lg:pt-1.5">
           An explicit state machine rather than a chat loop: eight agents, eight tools (seven read-only queries over the telemetry and one dry-run in the twin), and fixed budgets. Every step
-          streams to the browser as a typed event, so a run can be watched live, stored and replayed exactly.
+          streams to the browser as a typed event, so a run can be watched live, stored and replayed exactly, and the whole run state can be checkpointed between steps.
         </p>
       </div>
 
