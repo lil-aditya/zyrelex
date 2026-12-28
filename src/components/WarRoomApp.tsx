@@ -4,7 +4,9 @@ import { ArrowRight, ArrowUpRight, Play, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { initialRunState, reduceRun, replayAll } from "@/lib/client/run-state";
 import { streamRun } from "@/lib/client/sse";
+import type { VariantSummary } from "@/lib/eval/summaries";
 import type { RunEvent, RunMode } from "@/lib/orchestrator/events";
+import { AblationSection } from "./AblationSection";
 import { HowItWorks } from "./HowItWorks";
 import { RunView } from "./RunView";
 import { Logo, REPO_URL, ROLES, ROLE_META, RoleMark, btn, cx, fmtDuration, label, shortModel } from "./ui";
@@ -61,7 +63,7 @@ function reducer(state: { events: RunEvent[]; run: typeof initialRunState }, a: 
   return { events: [...state.events, a.event], run: reduceRun(state.run, a.event) };
 }
 
-export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSummary[]; evalSummary: EvalSummary | null }) {
+export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenarios: ScenarioSummary[]; evalSummary: EvalSummary | null; ablation?: VariantSummary[] }) {
   const [{ events, run }, dispatch] = useReducer(reducer, { events: [], run: initialRunState });
   const [view, setView] = useState<"home" | "run">("home");
   const [replay, setReplay] = useState(false);
@@ -207,6 +209,9 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
               <a href="#replays" className="hover:text-ink">
                 Replays
               </a>
+              <a href="#evidence" className="hover:text-ink">
+                Evidence
+              </a>
               <a href="#method" className="hover:text-ink">
                 Method
               </a>
@@ -332,6 +337,8 @@ export function WarRoomApp({ scenarios, evalSummary }: { scenarios: ScenarioSumm
               )}
             </section>
           )}
+
+          <AblationSection variants={ablation} />
 
           <HowItWorks />
         </main>

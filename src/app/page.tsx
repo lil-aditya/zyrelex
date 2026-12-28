@@ -1,4 +1,5 @@
 import { WarRoomApp, type EvalSummary } from "@/components/WarRoomApp";
+import { ablationSummaries } from "@/lib/eval/summaries";
 import { listScenarios } from "@/lib/sim/scenarios";
 import results from "../../eval/results.json";
 
@@ -23,5 +24,5 @@ function evalSummary(): EvalSummary | null {
 }
 
 export default function Home() {
-  return <WarRoomApp scenarios={listScenarios()} evalSummary={evalSummary()} />;
+  return <WarRoomApp scenarios={listScenarios()} evalSummary={evalSummary()} ablation={ablationSummaries()} />;
 }
