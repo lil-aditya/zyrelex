@@ -5,10 +5,14 @@ import { useState, type ReactNode } from "react";
 import type { RunState } from "@/lib/client/run-state";
 import { Meter, RefChip, RuleHeading, Tag, btn, label } from "./ui";
 
+/** Literal class names, so Tailwind keeps them. */
+const COLS: Record<number, string> = { 3: "lg:grid-cols-3", 4: "lg:grid-cols-4", 5: "lg:grid-cols-5" };
+
 export function ReportView({ state, onRef }: { state: RunState; onRef: (r: string) => void }) {
   const [copied, setCopied] = useState(false);
   if (!state.report) return null;
   const { report, verification: v, markdown, degraded } = state.report;
+  const coherence = state.remediation?.coherence;
   const invalid = new Set(v.invalidRefs);
   const rc = report.root_cause;
 
@@ -74,7 +78,7 @@ export function ReportView({ state, onRef }: { state: RunState; onRef: (r: strin
         </div>
 
         <RuleHeading className="mt-12">Checked by code, not by a model</RuleHeading>
-        <div className={`mt-4 grid gap-px overflow-hidden rounded-[5px] border border-line bg-line sm:grid-cols-2 ${v.counterfactual ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+        <div className={`mt-4 grid gap-px overflow-hidden rounded-[5px] border border-line bg-line sm:grid-cols-2 ${COLS[3 + (v.counterfactual ? 1 : 0) + (coherence ? 1 : 0)]}`}>
           <Verdict
             state={v.invalidRefs.length === 0 ? "pass" : "fail"}
             title="Citations resolve"
@@ -94,6 +98,14 @@ export function ReportView({ state, onRef }: { state: RunState; onRef: (r: strin
               title="Undoing it fixes it"
               value={v.counterfactual.status === "consistent" ? "Yes" : "No"}
               detail={v.counterfactual.detail}
+            />
+          )}
+          {coherence && (
+            <Verdict
+              state={coherence.status === "coherent" ? "pass" : "fail"}
+              title="The fix acts on it"
+              value={coherence.status === "coherent" ? "Yes" : coherence.status === "incoherent" ? "No" : "No fix"}
+              detail={coherence.detail}
             />
           )}
         </div>

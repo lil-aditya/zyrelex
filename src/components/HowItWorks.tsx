@@ -9,14 +9,14 @@ const STAGES: Array<{ title: string; who: AgentRole[] | "code"; text: string }> 
   { title: "Synthesize", who: ["commander"], text: "Findings, with their citations already checked, are ranked into a hypothesis board with confidence." },
   { title: "Challenge", who: ["skeptic"], text: "Tests the leading theory: did the change come first, does the diff explain the mechanism, is there a better alternative. Objections reopen the investigation." },
   { title: "Report & fix", who: ["scribe", "responder"], text: "In parallel: the postmortem is written while the Responder proposes fixes and tries each one in a digital twin of the incident." },
-  { title: "Verify", who: "code", text: "Code re-checks citations and causality, re-measures every fix in the twin and applies policy rules for sign-off. A human approves." },
+  { title: "Close the loop", who: "code", text: "Every fix is re-measured in the twin; if none works, code dry-runs the other actions around the diagnosis. If what works acts on another service than the one blamed, the fast path escalates. Policy sets sign-off; a human approves." },
 ];
 
 const GUARDRAILS = [
   ["Structured outputs", "Every agent finishes by calling a submit function. Arguments are validated with zod and schema errors are sent back for repair."],
   ["Citations are checked", "Each reference (L-, M:, T-, C-) is resolved against the telemetry. One that doesn't exist is struck through in the report, never trusted."],
   ["Causality is computed", "The first sustained anomaly comes from median/MAD statistics, not from the model, so a cause that follows its effect is caught."],
-  ["Fixes are tested, not trusted", "The twin re-simulates the incident from the same seed with the action applied, and code classifies the result: resolves, temporary, partial, no effect or worse."],
+  ["Fixes are tested, not trusted", "The twin re-simulates the incident from the same seed with the action applied, and code classifies the result: resolves, temporary, partial, no effect or worse. A right diagnosis should be fixable where it points, so a fix that only works elsewhere overrules the report."],
   ["Policy as code", "Deterministic rules decide whether an action needs no approval, one approval or an escalation (re-enabling a revoked secret goes to security), or is denied."],
   ["Incident memory", "Verified incidents are remembered by telemetry fingerprint. Precedents reach the agents as hypotheses to test, never as citable evidence. On-call can confirm or reject a diagnosis; rejected ones are never recalled."],
   ["Telemetry is untrusted", "Text in logs or change notes that addresses AI agents or dictates a conclusion is withheld before any model sees it and flagged. Zero false positives on 120k lines of ordinary telemetry."],

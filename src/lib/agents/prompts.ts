@@ -220,7 +220,7 @@ You have at most ${Math.max(1, maxSteps - 1)} rounds of tool calls, then call su
 
 export const SOLO_SYSTEM = `${RULES}
 
-ROLE: First responder. You work this incident alone, with every investigation tool. Deterministic checks will verify your report (citations, causality, whether undoing your claimed trigger fixes it, your stated confidence); if any check fails, a full team of specialists and a skeptic is called in. So be rigorous, and state your real confidence: below 0.7 sends the incident to the team, which is the right outcome when you are unsure.`;
+ROLE: First responder. You work this incident alone, with every investigation tool. Deterministic checks will verify your report (citations, causality, whether undoing your claimed trigger fixes it, your stated confidence), and after that the fixes that work in a digital twin must act on the service you blame; if any check fails, a full team of specialists and a skeptic is called in. So be rigorous, and state your real confidence: below 0.7 sends the incident to the team, which is the right outcome when you are unsure.`;
 
 export function soloPrompt(ctx: string, precedents: string, maxSteps: number): string {
   return `${ctx}

@@ -34,6 +34,7 @@ import { buildCase, precedentsBlock, recall, type MemoryMatch, type MemoryPort }
 import { fingerprint } from "../memory/fingerprint";
 import { OUTCOME_RANK } from "../remediation/measure";
 import { DECISION_RANK } from "../remediation/policy";
+import { actsOnDiagnosis, fixCoherence, twinSearch, type Diagnosis } from "../remediation/search";
 import { dryRun, type DryRunResult } from "../remediation/twin";
 import type { TelemetryBundle } from "../sim/types";
 import { TelemetryStore } from "../telemetry/store";
@@ -102,12 +103,14 @@ export interface RunCheckpoint {
   verdict?: SkepticVerdict;
   /** Agents that started but have not finished; snapshot is absent until they first yield. */
   agents: Record<string, { snapshot?: AgentSnapshot }>;
-  finalize: { report?: IncidentReport; reportDegraded?: boolean; remediation?: RemediationView };
+  finalize: { report?: IncidentReport; reportDegraded?: boolean; remediation?: RemediationView; closed?: boolean };
   strategy: Strategy;
   /** Prompt-injection hits seen so far (an escalation signal). */
   injections: number;
   /** Set when the fast path escalated: what the first responder concluded and why it was not enough. */
   handoff?: string;
+  /** The fast path escalated after remediation, because the twin contradicted the first responder. */
+  fixEscalated?: boolean;
 }
 
 export interface SliceOptions {
@@ -350,7 +353,7 @@ export async function runInvestigation(input: RunInput): Promise<RunOutcome> {
           const reasons = r.output ? escalationReasons(r.output, verifyReport(store, r.output), cp.injections) : [`the investigator could not finish: ${r.error}`];
           if (r.output) emit({ type: "agent.finished", agentId: "investigator", role: "investigator", status: "done", summary: r.output.summary, output: r.output });
           else emit({ type: "agent.finished", agentId: "investigator", role: "investigator", status: "failed", summary: "Investigation failed — escalating to the full team.", error: r.error });
-          emit({ type: "escalation", escalate: reasons.length > 0, reasons });
+          emit({ type: "escalation", escalate: reasons.length > 0, reasons, stage: "report" });
           if (r.output && !reasons.length) {
             cp.board = boardFromReport(r.output);
             emit({ type: "hypotheses", round: 1, source: "synthesis", board: cp.board });
@@ -516,6 +519,7 @@ export async function runInvestigation(input: RunInput): Promise<RunOutcome> {
           const board = cp.board;
           phase("finalize", { type: "phase", phase: "report", round: 1, label: "Scribe writes the report · Responder tests fixes in the digital twin" });
           const changesLine = store.changes.map((c) => `${c.id} ${c.kind} ${c.service} ${store.fmt(c.ts)} "${c.summary}"`).join("; ");
+          const responderId = cp.fixEscalated ? "responder-2" : "responder";
           const jobs: Array<() => Promise<void>> = [];
           if (!cp.finalize.report)
             jobs.push(async () => {
@@ -544,7 +548,7 @@ export async function runInvestigation(input: RunInput): Promise<RunOutcome> {
             });
           if (!cp.finalize.remediation)
             jobs.push(async () => {
-              const r = await agent<RemediationPlan>("responder", "responder", "Propose fixes and test them in the digital twin", 1, {
+              const r = await agent<RemediationPlan>(responderId, "responder", cp.fixEscalated ? "Propose fixes for the team's diagnosis and test them in the digital twin" : "Propose fixes and test them in the digital twin", 1, {
                 model: "smart",
                 system: RESPONDER_SYSTEM,
                 prompt: responderPrompt(ctxText, board, cp.verdict, changesLine, precedentText(), cfg.responderSteps),
@@ -553,17 +557,39 @@ export async function runInvestigation(input: RunInput): Promise<RunOutcome> {
                 maxSteps: cfg.responderSteps,
               });
               if (r.output) {
-                emit({ type: "agent.finished", agentId: "responder", role: "responder", status: "done", summary: r.output.summary, output: r.output });
+                emit({ type: "agent.finished", agentId: responderId, role: "responder", status: "done", summary: r.output.summary, output: r.output });
                 cp.finalize.remediation = verifyPlan(store, r.output, false);
               } else {
-                emit({ type: "agent.finished", agentId: "responder", role: "responder", status: "failed", summary: "Responder failed — candidate fixes generated from the leading hypothesis and tested by code.", error: r.error });
+                emit({ type: "agent.finished", agentId: responderId, role: "responder", status: "failed", summary: "Responder failed — candidate fixes generated from the leading hypothesis and tested by code.", error: r.error });
                 cp.finalize.remediation = verifyPlan(store, fallbackPlan(store, board), true);
               }
             });
           await all(jobs);
 
           const report = cp.finalize.report!;
+          const dx: Diagnosis = { service: report.root_cause.service, ...(report.root_cause.causal_change ? { causalChange: report.root_cause.causal_change } : {}) };
+          if (!cp.finalize.closed) {
+            cp.finalize.remediation = closeTheLoop(store, cp.finalize.remediation!, dx);
+            cp.finalize.closed = true;
+          }
           const remediation = cp.finalize.remediation!;
+
+          // Fast path, second gate: the twin must agree with the first responder.
+          const coh = remediation.coherence;
+          if (cp.strategy === "adaptive" && !cp.handoff && coh && coh.status !== "coherent") {
+            const reasons = [
+              coh.status === "incoherent"
+                ? `the digital twin contradicts the diagnosis: ${coh.detail}`
+                : `no fix works in the digital twin, even after a search around the diagnosis (${coh.detail.replace(/\.$/, "")}), so the diagnosis is probably wrong`,
+            ];
+            emit({ type: "escalation", escalate: true, reasons, stage: "fix" });
+            cp.handoff = `${handoffBlock(report, reasons)}
+Digital twin results for fixes around that diagnosis: ${remediation.results.map((r) => `${r.label} → ${r.outcome.replace("_", " ")}`).join("; ")}.`;
+            cp.fixEscalated = true;
+            cp.finalize = {};
+            cp.step = "triage";
+            break;
+          }
           const degraded = Boolean(cp.finalize.reportDegraded);
           emit({ type: "remediation", ...remediation });
           const verification = verifyReport(store, report);
@@ -626,6 +652,58 @@ function verifyPlan(store: TelemetryStore, plan: RemediationPlan, degraded: bool
   const best = pickBest(results);
   const recommended = degraded ? best : Math.max(0, Math.min(results.length - 1, plan.recommended - 1));
   return { plan: degraded ? { ...plan, recommended: best + 1 } : plan, results, recommended, best, twin: results.some((r) => r.twin), degraded };
+}
+
+const TIER = (r: DryRunResult) => (r.outcome === "resolved" ? 0 : r.outcome === "mitigated" || r.outcome === "temporary" ? 1 : 2);
+const RISK = { auto: "low", approve: "medium", escalate: "high", deny: "high" } as const;
+
+/**
+ * Close the loop with the twin. If nothing proposed resolves the incident, or
+ * what works contradicts the diagnosis, code dry-runs the untried actions
+ * around the diagnosis and adds the ones that beat everything so far. If the
+ * Responder's pick then does worse than the twin's best, the best is
+ * recommended instead. Finally: does the fix that works act on the diagnosis?
+ */
+export function closeTheLoop(store: TelemetryStore, view: RemediationView, dx: Diagnosis): RemediationView {
+  if (!view.twin) return view;
+  let { results, plan } = view;
+  let search: RemediationView["search"];
+  const before = fixCoherence(store, dx, results);
+  if (!results.some((r) => r.outcome === "resolved") || before?.status !== "coherent") {
+    const found = twinSearch(store, dx, results.map((r) => r.action));
+    const floor = Math.min(...results.map(TIER));
+    // Keep what beats everything tried so far, or what works as well while acting on the diagnosis.
+    const better = found
+      .filter((r) => TIER(r) < floor || (TIER(r) === floor && floor < 2 && before?.status === "incoherent" && actsOnDiagnosis(store, dx, r.action)))
+      .sort((a, b) => TIER(a) - TIER(b) || DECISION_RANK[a.policy.decision] - DECISION_RANK[b.policy.decision])
+      .slice(0, 2);
+    search = { tested: found.length, added: better.length, from: results.length };
+    if (better.length) {
+      results = [...results, ...better];
+      plan = {
+        ...plan,
+        candidates: [
+          ...plan.candidates,
+          ...better.map((r) => ({
+            type: r.action.type,
+            target: r.action.target,
+            rationale: "Found by the twin search: code dry-ran the actions around the diagnosis that the Responder had not tried.",
+            expected_effect: r.detail,
+            risk: RISK[r.policy.decision],
+          })),
+        ],
+      };
+    }
+  }
+  const best = pickBest(results);
+  let recommended = view.recommended;
+  const overridden = TIER(results[best]) < TIER(results[recommended]) || (results[recommended].policy.decision === "deny" && results[best].policy.decision !== "deny");
+  if (overridden) {
+    recommended = best;
+    plan = { ...plan, recommended: best + 1 };
+  }
+  const coherence = fixCoherence(store, dx, results);
+  return { ...view, plan, results, best, recommended, ...(search ? { search } : {}), ...(coherence ? { coherence } : {}), ...(overridden ? { overridden } : {}) };
 }
 
 /** Candidate fixes derived from the leading hypothesis when the Responder agent is unavailable. */

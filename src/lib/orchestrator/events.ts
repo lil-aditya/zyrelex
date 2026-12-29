@@ -1,6 +1,7 @@
 import type { HypothesisBoard, IncidentReport, RemediationPlan, SkepticVerdict } from "../agents/schemas";
 import type { InjectionHit } from "../guardrails/injection";
 import type { MemoryMatch } from "../memory/cases";
+import type { FixCoherence } from "../remediation/search";
 import type { DryRunResult } from "../remediation/twin";
 import type { Severity } from "../sim/types";
 import type { EvidenceItem } from "../telemetry/store";
@@ -50,6 +51,16 @@ export interface RemediationView {
   twin: boolean;
   /** Plan built by code because the Responder agent failed. */
   degraded: boolean;
+  /**
+   * Closed loop: no proposed fix resolved it (or the ones that did contradicted
+   * the diagnosis), so code dry-ran the other actions around the diagnosis.
+   * Candidates from index `from` on were added by that search.
+   */
+  search?: { tested: number; added: number; from: number };
+  /** Does the fix that works in the twin act on the diagnosed root cause? */
+  coherence?: FixCoherence;
+  /** The Responder's pick did not resolve it in the twin, so the twin's best verified option is recommended instead. */
+  overridden?: boolean;
 }
 
 export interface Verification {
@@ -99,7 +110,8 @@ type Body =
   | { type: "hypotheses"; round: number; source: "triage" | "synthesis"; board: HypothesisBoard }
   | { type: "verdict"; round: number; hypothesisId: string; verdict: SkepticVerdict }
   | { type: "guardrail.injection"; agentId: string; tool: string; hits: InjectionHit[] }
-  | { type: "escalation"; escalate: boolean; reasons: string[] }
+  /** stage "report": the gate on the first responder's report; "fix": the twin disagreed with that report after remediation. */
+  | { type: "escalation"; escalate: boolean; reasons: string[]; stage?: "report" | "fix" }
   | { type: "memory.recalled"; searched: number; matches: MemoryMatch[] }
   | { type: "memory.stored"; caseId: string; total: number }
   | ({ type: "remediation" } & RemediationView)

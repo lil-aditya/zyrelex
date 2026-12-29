@@ -155,7 +155,13 @@ describe("orchestrator: remediation, memory, cache", () => {
     expect(rem?.type).toBe("remediation");
     if (rem?.type !== "remediation") return;
     expect(rem.twin).toBe(true);
-    expect(rem.results.map((r) => r.outcome)).toEqual(["no_effect", "invalid"]); // restart doesn't fix a code regression; C-0000 doesn't exist
+    // restart doesn't fix a code regression; C-0000 doesn't exist; so the twin search adds the rollback that does
+    expect(rem.results.map((r) => r.outcome)).toEqual(["no_effect", "invalid", "resolved"]);
+    expect(rem.search).toMatchObject({ from: 2, added: 1 });
+    expect(rem.results[2].action.type).toBe("rollback_change");
+    expect(rem.recommended).toBe(2);
+    expect(rem.overridden).toBe(true);
+    expect(rem.coherence?.status).toBe("coherent");
     expect(events.some((e) => e.type === "tool.result" && e.tool === "dry_run_remediation")).toBe(true);
     const report = events.find((e) => e.type === "report");
     expect(report?.type === "report" && report.markdown).toContain("Remediation plan (tested in the digital twin)");

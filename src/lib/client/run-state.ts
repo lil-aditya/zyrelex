@@ -63,7 +63,7 @@ export interface RunState {
   remediation?: RemediationView;
   memory?: { searched: number; matches: MemoryMatch[]; storedAs?: string };
   /** Adaptive fast path: whether the first responder's report passed the checks. */
-  escalation?: { escalate: boolean; reasons: string[] };
+  escalation?: { escalate: boolean; reasons: string[]; stage?: "report" | "fix" };
   /** Telemetry text withheld from the agents as possible prompt injection (deduplicated by ref). */
   injections: Array<InjectionHit & { agentId: string; tool: string }>;
   stats: RunStats;
@@ -162,14 +162,14 @@ export function reduceRun(state: RunState, e: RunEvent): RunState {
       return fresh.length ? { ...s, injections: [...s.injections, ...fresh] } : s;
     }
     case "escalation":
-      return { ...s, escalation: { escalate: e.escalate, reasons: e.reasons } };
+      return { ...s, escalation: { escalate: e.escalate, reasons: e.reasons, ...(e.stage ? { stage: e.stage } : {}) } };
     case "memory.recalled":
       return { ...s, memory: { searched: e.searched, matches: e.matches } };
     case "memory.stored":
       return { ...s, memory: { searched: s.memory?.searched ?? 0, matches: s.memory?.matches ?? [], storedAs: e.caseId } };
     case "remediation": {
-      const { plan, results, recommended, best, twin, degraded } = e;
-      return { ...s, remediation: { plan, results, recommended, best, twin, degraded } };
+      const { plan, results, recommended, best, twin, degraded, search, coherence, overridden } = e;
+      return { ...s, remediation: { plan, results, recommended, best, twin, degraded, ...(search ? { search } : {}), ...(coherence ? { coherence } : {}), ...(overridden ? { overridden } : {}) } };
     }
     case "llm.retry":
       return {
