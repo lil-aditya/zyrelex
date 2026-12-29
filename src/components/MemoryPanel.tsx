@@ -46,7 +46,7 @@ export function MemoryPanel({ memory }: { memory?: RunState["memory"] }) {
                   {m.remediation ? (
                     <>
                       {" "}
-                      · fixed by <span className="text-ink">{m.remediation.label}</span> ({m.remediation.outcome.replace("_", " ")})
+                      · {m.remediation.outcome === "resolved" ? "fixed by" : "tried"} <span className="text-ink">{m.remediation.label}</span> ({m.remediation.outcome.replace("_", " ")})
                     </>
                   ) : null}
                 </p>

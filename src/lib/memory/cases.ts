@@ -114,7 +114,7 @@ export function precedentsBlock(matches: MemoryMatch[]): string {
 ${matches
   .map(
     (m) =>
-      `- ${m.id} (${m.strength} match, similarity ${m.score}${m.confirmed ? ", diagnosis confirmed by on-call" : ""}): "${m.title}" -> root cause ${m.diagnosis.service} (${m.diagnosis.category.replace(/_/g, " ")}${m.diagnosis.triggerKind ? `, triggered by a ${m.diagnosis.triggerKind.replace("_", " ")}` : ""}).${m.remediation ? ` Fix: ${m.remediation.label} -> ${m.remediation.outcome}.` : ""} Shared signals: ${[...m.shared.anomalies, ...m.shared.signatures.map((s) => `"${s.split("|")[1]}"`)].slice(0, 5).join(", ") || "few"}.`,
+      `- ${m.id} (${m.strength} match, similarity ${m.score}${m.confirmed ? ", diagnosis confirmed by on-call" : ""}): "${m.title}" -> root cause ${m.diagnosis.service} (${m.diagnosis.category.replace(/_/g, " ")}${m.diagnosis.triggerKind ? `, triggered by a ${m.diagnosis.triggerKind.replace("_", " ")}` : ""}).${m.remediation ? (m.remediation.outcome === "resolved" ? ` Fix that resolved it in the twin: ${m.remediation.label}.` : ` Tried: ${m.remediation.label} -> ${m.remediation.outcome.replace("_", " ")} (it did not resolve the incident).`) : ""} Shared signals: ${[...m.shared.anomalies, ...m.shared.signatures.map((s) => `"${s.split("|")[1]}"`)].slice(0, 5).join(", ") || "few"}.`,
   )
   .join("\n")}`;
 }
