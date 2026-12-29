@@ -51,8 +51,8 @@ export interface EvalSummary {
   smart: string;
   fast: string;
   fixResolves?: string;
-  /** Models that actually served the calls, when the eval recorded them. */
-  servedBy?: string[];
+  /** Models that actually served the calls (after failover), most calls first, when the eval recorded them. */
+  servedBy?: Array<{ model: string; calls: number }>;
 }
 
 type Action = { type: "event"; event: RunEvent } | { type: "reset" } | { type: "load"; events: RunEvent[] } | { type: "lost"; error: string };
@@ -249,8 +249,8 @@ export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenario
               </h1>
               <p className="mt-7 max-w-[35rem] text-[16.5px] leading-[1.65] text-ink-2">
                 When an alert fires, a first-responder agent investigates. Ordinary code checks its report: every citation, whether the cause came before the effect, whether undoing it
-                fixes it. If anything fails, a team of seven more agents takes over, with specialists, a skeptic and a second round. Then candidate fixes are tested in a digital twin of the
-                incident before a human signs off.
+                fixes it. If anything fails, a team of seven more agents takes over, with specialists, a skeptic and a second round. Candidate fixes are tested in a digital twin of the
+                incident, and if the fix that works points somewhere else, the twin overrules the diagnosis. A human signs off.
               </p>
               <div className="mt-9 flex flex-wrap items-center gap-3">
                 <a href="#incidents" className={btn("primary")}>
@@ -449,8 +449,11 @@ function Roster({ health, className }: { health: Health | null; className?: stri
 /** Which models the benchmark ran on: what actually answered, not just what was configured. */
 function servedText(s: EvalSummary) {
   if (!s.servedBy?.length) return `${shortModel(s.smart)} with ${shortModel(s.fast)}`;
-  const served = s.servedBy.map(shortModel).join(" and ");
-  return s.servedBy.includes(s.smart) ? `model calls served by ${served}` : `every model call served by ${served} (${shortModel(s.smart)}, configured for reasoning roles, was unavailable and failover took over)`;
+  const total = s.servedBy.reduce((a, b) => a + b.calls, 0);
+  const [top] = s.servedBy;
+  const failover = top.model !== s.smart && top.model !== s.fast;
+  if (s.servedBy.length === 1) return `every model call served by ${shortModel(top.model)}${failover ? ` (failover from ${shortModel(s.smart)})` : ""}`;
+  return `${top.calls} of ${total} model calls served by ${shortModel(top.model)}${failover ? ` (failover from ${shortModel(s.smart)})` : ""}, the rest by ${s.servedBy.slice(1).map((x) => shortModel(x.model)).join(" and ")}`;
 }
 
 function EvalStrip({ s }: { s: EvalSummary }) {

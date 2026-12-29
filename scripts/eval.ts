@@ -52,13 +52,28 @@ interface Row {
   retries: number;
   precedents?: number;
   escalated?: boolean;
+  /** Which gate escalated: "report" (checks on the first responder's report) or "fix" (the twin contradicted it). */
+  escalatedAt?: "report" | "fix";
   /** Tool outputs in which the prompt-injection guardrail quarantined text. */
   injections?: number;
   /** Model calls per model that actually served them (after any failover). */
   models?: Record<string, number>;
   reported?: { service: string; category: string; change?: string; confidence: number };
   grade?: Grade;
-  remediation?: { recommended: string; outcome: string; policy: string; best: string; bestOutcome: string; twinChecked: number };
+  remediation?: {
+    recommended: string;
+    outcome: string;
+    policy: string;
+    best: string;
+    bestOutcome: string;
+    twinChecked: number;
+    /** Twin search ran: extra actions dry-run by code, and how many were added. */
+    search?: { tested: number; added: number };
+    /** The recommendation came from the twin search (or the twin's best), not the Responder. */
+    fromSearch?: boolean;
+    overridden?: boolean;
+    coherence?: string;
+  };
   error?: string;
 }
 
@@ -79,7 +94,7 @@ async function main() {
       const done = events.findLast((e) => e.type === "run.completed" || e.type === "run.failed");
       const stats = done && "stats" in done ? done.stats : undefined;
       const report = events.find((e) => e.type === "report");
-      const rem = events.find((e) => e.type === "remediation");
+      const rem = events.findLast((e) => e.type === "remediation");
       const recalled = events.find((e) => e.type === "memory.recalled");
       const row: Row = {
         scenario: s.id,
@@ -93,8 +108,9 @@ async function main() {
         retries: stats?.retries ?? 0,
         ...(recalled?.type === "memory.recalled" ? { precedents: recalled.matches.length } : {}),
         ...((() => {
-          const esc = events.find((e) => e.type === "escalation");
-          return esc?.type === "escalation" ? { escalated: esc.escalate } : {};
+          const all = events.filter((e) => e.type === "escalation");
+          const up = all.find((e) => e.type === "escalation" && e.escalate);
+          return all.length ? { escalated: Boolean(up), ...(up?.type === "escalation" && up.stage ? { escalatedAt: up.stage } : {}) } : {};
         })()),
         injections: events.filter((e) => e.type === "guardrail.injection").length,
         ...(stats?.models ? { models: { ...stats.models } } : {}),
@@ -102,7 +118,17 @@ async function main() {
       if (rem?.type === "remediation") {
         const r = rem.results[rem.recommended];
         const b = rem.results[rem.best];
-        row.remediation = { recommended: r.label, outcome: r.outcome, policy: r.policy.decision, best: b.label, bestOutcome: b.outcome, twinChecked: rem.results.length };
+        row.remediation = {
+          recommended: r.label,
+          outcome: r.outcome,
+          policy: r.policy.decision,
+          best: b.label,
+          bestOutcome: b.outcome,
+          twinChecked: rem.results.length,
+          ...(rem.search ? { search: { tested: rem.search.tested, added: rem.search.added }, fromSearch: rem.recommended >= rem.search.from } : {}),
+          ...(rem.overridden ? { overridden: true } : {}),
+          ...(rem.coherence ? { coherence: rem.coherence.status } : {}),
+        };
       }
       if (report?.type === "report") {
         row.reported = {
@@ -155,6 +181,9 @@ function writeResults(rows: Row[], print: boolean) {
     meanLlmCalls: avg(rows.map((r) => r.llmCalls)).toFixed(1),
     meanCacheHits: avg(rows.map((r) => r.cacheHits)).toFixed(1),
     ...(rows.some((r) => r.escalated !== undefined) ? { escalatedToTeam: `${rows.filter((r) => r.escalated).length}/${rows.length}` } : {}),
+    ...(rows.some((r) => r.escalatedAt === "fix") ? { escalatedByTwin: `${rows.filter((r) => r.escalatedAt === "fix").length}/${rows.length}` } : {}),
+    ...(rows.some((r) => r.remediation?.coherence) ? { fixActsOnDiagnosis: `${rows.filter((r) => r.remediation?.coherence === "coherent").length}/${rows.length}` } : {}),
+    ...(rows.some((r) => r.remediation?.coherence) ? { twinSearchRan: `${rows.filter((r) => r.remediation?.search).length}/${rows.length}`, fixFoundByTwinSearch: `${rows.filter((r) => r.remediation?.fromSearch && r.remediation.outcome === "resolved").length}/${rows.length}` } : {}),
     ...(rows.length && rows.every((r) => r.models) ? { modelCallsServedBy: servedBy(rows) } : {}),
   };
 

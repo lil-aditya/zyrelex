@@ -11,6 +11,7 @@
     "test": "vitest run",
     "check:llm": "tsx scripts/check-llm.ts",
     "eval": "tsx scripts/eval.ts",
+    "replay:loop": "tsx scripts/replay-closed-loop.ts",
     "record": "tsx scripts/record.ts"
   },
   "dependencies": {

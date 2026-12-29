@@ -21,7 +21,9 @@ function evalSummary(): EvalSummary | null {
     fast: results.models.fast[0],
     ...(typeof summary.recommendedFixResolves === "string" ? { fixResolves: summary.recommendedFixResolves } : {}),
     // The models that actually answered (after failover), most calls first.
-    ...(typeof summary.modelCallsServedBy === "string" ? { servedBy: summary.modelCallsServedBy.split(", ").map((x) => x.split(":")[0]) } : {}),
+    ...(typeof summary.modelCallsServedBy === "string"
+      ? { servedBy: summary.modelCallsServedBy.split(", ").map((x) => ({ model: x.split(":")[0].trim(), calls: Number(x.split(":")[1]) || 0 })) }
+      : {}),
   };
 }
 
