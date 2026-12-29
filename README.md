@@ -1,12 +1,12 @@
 # WarRoom — an AI incident-response team that debugs production and proves it
 
-**WarRoom** is an autonomous multi-agent system that investigates production incidents the way a good on-call team does, then works out how to fix them. A first-responder **Investigator** takes the page alone, with real tools. Deterministic code then checks its report. Do the citations resolve? Does the trigger come before the first anomaly? Does undoing it in a **digital twin** of the incident actually change anything? If a check fails, or the investigator is unsure, or the telemetry tried to manipulate it, the full war room is paged. A **Commander** triages from the first responder's handoff and similar past incidents in **incident memory**. Four **specialists** (logs, metrics, traces, changes) dig in parallel, a **Skeptic** tries to falsify the leading theory, and a **Scribe** writes the postmortem. Either way, a **Responder** proposes fixes and tests each one in the twin. Every claim cites evidence (`L-1832`, `M:payments-db/queries_per_s`, `T-9f3a1c0b`, `C-4471`). Fabricated citations, cause-after-effect conclusions and fixes that don't actually fix anything are flagged, not trusted.
+**WarRoom** is an autonomous multi-agent system that investigates production incidents the way a good on-call team does, then works out how to fix them. A first-responder **Investigator** takes the page alone, with real tools. Deterministic code then checks its report. Do the citations resolve? Does the trigger come before the first anomaly? Does undoing it in a **digital twin** of the incident actually change anything? If a check fails, or the investigator is unsure, or the telemetry tried to manipulate it, the full war room is paged. A **Commander** triages from the first responder's handoff and similar past incidents in **incident memory**. Four **specialists** (logs, metrics, traces, changes) dig in parallel, a **Skeptic** tries to falsify the leading theory, and a **Scribe** writes the postmortem. Either way, a **Responder** proposes fixes and tests each one in the twin, and the loop is closed by code: if no proposed fix works, the other actions around the diagnosis are dry-run; if the only fix that works acts on a different service than the one blamed, the twin overrules the first responder and the team is paged. Every claim cites evidence (`L-1832`, `M:payments-db/queries_per_s`, `T-9f3a1c0b`, `C-4471`). Fabricated citations, cause-after-effect conclusions and fixes that don't actually fix anything are flagged, not trusted.
 
 It treats its input as hostile: text in the telemetry that tries to instruct the agents is quarantined before any model sees it. It keeps a human in charge: fixes are signed off according to policy, applied only in the twin, and the on-call engineer can confirm or reject a diagnosis before it is remembered, or question the war room afterwards. And it runs anywhere: investigations execute in resumable time slices with signed checkpoints, so a 4-minute investigation completes on a serverless plan that stops functions after 60 seconds.
 
 - **Live demo:** https://zyrelex.vercel.app (no sign-in; if the shared daily quota is used up, paste your own free Gemini key in **Settings**, or open **Recorded runs** to replay real investigations)
 - **Video walkthrough:** _add your YouTube/Vimeo link here_
-- **Results** (graded by code against ground truth, no LLM judge): the shipped configuration gets **15 / 16** root causes right, and **15 / 16** recommended fixes resolve the incident in the twin. In an ablation, the adaptive cascade (**16 / 16**) beat both a single agent (15) and the full team (14), with 40% of the team's model calls. See [Evaluation](#evaluation).
+- **Results** (graded by code against ground truth, no LLM judge): the shipped configuration gets **16 / 16** root causes right and **16 / 16** recommended fixes resolve the incident in the twin, and it is right on **32 / 32** across both seed sets. Replayed on the previous version's recorded runs, the new closed loop acts on exactly that version's two misses and nothing else. In an ablation, the adaptive cascade beat both a single agent (15 / 16) and the full team (14 / 16), with 40% of the team's model calls. See [Evaluation](#evaluation).
 - Built for the Zyrelyx Global AI Hackathon (December 2026)
 
 ---
@@ -86,12 +86,16 @@ All progress lives in a plain-JSON `RunCheckpoint`: every step can stop at an ag
 recall (incident memory) ─▶ first responder (one investigator, all 7 tools) ─▶ escalation gate (code, no LLM)
                                                                                  │ all checks pass ─────────────┐
                                                                                  ▼ any check fails              │
-   triage (+ handoff) ─▶ investigate (specialists in parallel) ─▶ synthesize ─▶ challenge (skeptic)             │
-                             ▲                                                      │ weakened / refuted        │
-                             └──────────── follow-up plan (round 2) ◀───────────────┘                           │
-─▶ ┌ report (scribe; the first responder's report on the fast path) ┐ ◀───────────────────────────────────────────┘
-   └ remediate (responder + digital-twin dry runs)                  ┘ ─▶ deterministic verification ─▶ remember the case
-                                                                         (citations, causality, counterfactual, fix outcomes, policy)
+┌▶ triage (+ handoff) ─▶ investigate (specialists in parallel) ─▶ synthesize ─▶ challenge (skeptic)             │
+│                            ▲                                                      │ weakened / refuted        │
+│                            └──────────── follow-up plan (round 2) ◀───────────────┘                           │
+│ ─▶ ┌ report (scribe; the first responder's report on the fast path) ┐ ◀──────────────────────────────────────────┘
+│    └ remediate (responder + digital-twin dry runs)                  ┘
+│       ─▶ close the loop (code): no fix works? dry-run the actions around the diagnosis · does the fix act on it?
+│             │ fast path only: the twin contradicts the diagnosis, or nothing works
+└─────────────┘
+        ─▶ deterministic verification ─▶ remember the case
+           (citations, causality, counterfactual, fix outcomes, fix coherence, policy)
 ```
 
 **Adaptive cascade (default).** Most incidents don't need seven agents, and the ablation below shows a single well-tooled agent is often right. What it lacks is a second opinion when it's wrong. So WarRoom starts with one investigator and lets code decide whether to escalate. The gate (`escalationReasons`) pages the team if:
@@ -100,6 +104,8 @@ recall (incident memory) ─▶ first responder (one investigator, all 7 tools) 
 - the root cause names a service that doesn't exist;
 - the investigator's own confidence is below 0.7;
 - or the guardrail quarantined anything in the telemetry.
+
+A **second gate runs after remediation**, because the first one can't catch a report that is wrong but consistent with the telemetry. A right diagnosis should be fixable where it points. So if the only fix that works in the twin acts on another service (failing over the payment provider when the report blamed its caller, `payments-svc`), or nothing works even after the twin search, the fast path escalates with the twin's results in the handoff.
 
 The Commander receives the reasons and the first responder's conclusion as a hypothesis to test, never as evidence. The full-team pipeline is still available as `strategy: "team"` (Settings → Strategy → *Full team always*).
 
@@ -138,6 +144,8 @@ The Commander receives the reasons and the first responder's conclusion as a hyp
 | First responder fails or its report fails a check | Escalate to the full team with the reasons as a handoff |
 | Commander triage fails | Default plan (all specialists) |
 | Scribe fails or budget runs out | Deterministic report assembled from the hypothesis board, flagged as *degraded* |
+| None of the proposed fixes works in the twin | Twin search: code dry-runs the untried actions around the diagnosis (at most 12, ~10 ms each, no model calls) and recommends the best verified one |
+| The fix that works contradicts a fast-path diagnosis | Escalate to the full team, with the twin's results in the handoff |
 | Responder fails | Candidate fixes derived by code from the leading hypothesis (rollback the trigger, fail over an external dependency, restart or scale the service), tested in the twin and marked as generated |
 | Incident memory unavailable | Recall and storage are best-effort; the investigation runs cold |
 | Platform timeout | Runs execute in time slices that resume from a signed checkpoint; a run deadline (`RUN_MAX_SECONDS`) makes agents wrap up early as it nears |
@@ -153,8 +161,9 @@ No LLM is involved in judging the LLMs:
 2. **Groundedness.** The share of timeline and evidence claims backed by at least one valid ref.
 3. **Causality check.** The claimed triggering change must precede the first sustained anomaly (robust z-score, 3-point persistence) of the alerting metric or the cited metrics.
 4. **Counterfactual check** (simulated incidents). If the claimed trigger really caused the incident, reverting it in the twin should change the outcome. A report that blames a change whose rollback does nothing gets a failing check. It is shown, never used to edit the report or to grade it.
-5. **Fix verification.** Every action the Responder proposes is re-run by code in the twin, and the UI shows what the twin measured, not what the agent claimed. If the agent's pick isn't the best verified option, the better one is marked.
-6. **Policy as code** (`src/lib/remediation/policy.ts`). Each action gets a sign-off level: no approval (stateless restart, scale-out within limits), one approval (rollback of a deploy, config or flag; failover), escalation (re-enabling a revoked secret goes to security; reverting a change labelled `revenue` goes to its business owner; restarting a database goes to its team), or denied (restarting a third-party API). Blast radius = the target plus everything that depends on it.
+5. **Fix verification.** Every action the Responder proposes is re-run by code in the twin, and the UI shows what the twin measured, not what the agent claimed. If the agent's pick does worse than the best verified option, the twin's best is recommended instead, and the UI says so.
+6. **Fix coherence** (`src/lib/remediation/search.ts`). Among the fixes that reach the best outcome anyone reached, at least one must act on the diagnosis: undo its trigger, or act on the blamed service. Checked on all 8 scenarios × 3 seeds in the tests: every true diagnosis passes, and a report that blames the caller of a failing provider, or the decoy deploy an attacker's note points at, fails.
+7. **Policy as code** (`src/lib/remediation/policy.ts`). Each action gets a sign-off level: no approval (stateless restart, scale-out within limits), one approval (rollback of a deploy, config or flag; failover), escalation (re-enabling a revoked secret goes to security; reverting a change labelled `revenue` goes to its business owner; restarting a database goes to its team), or denied (restarting a third-party API). Blast radius = the target plus everything that depends on it.
 
 ## Remediation in a digital twin (`src/lib/remediation`)
 
@@ -163,6 +172,7 @@ Diagnosis is half the job. The Responder agent proposes two or three candidate a
 1. The incident is re-simulated from the same seed with the action applied 5 minutes after the alert. Each scenario's causal model says which actions change the world and how fast it recovers: pods rolling, caches re-warming. Any other action has no effect, just as reverting an innocent change wouldn't help in production.
 2. Code compares the alert metric with the run where nothing was done, using the same robust baseline band as the anomaly detector, and classifies the outcome: **resolves** (back in the normal band and stays there), **temporary** (recovers, then comes back), **partial**, **no effect** or **worse**. It also counts how many of the platform's ~70 series are still abnormal.
 3. The policy engine attaches the sign-off level and blast radius, and the recommendation favours the action that resolves the incident with the least friction.
+4. **Closing the loop.** If nothing proposed resolves it, code dry-runs the untried actions around the diagnosis, nearest first: undo the claimed trigger; roll back recent changes on the blamed service, restart it, scale it, issue it a fresh credential; then fail over its third-party dependencies and roll back recent changes on its internal ones. The search is bounded by the topology, so a wrong diagnosis doesn't get a free sweep of the whole system, and what it finds is labelled *Found by twin search*. Then the coherence check above asks whether the fix that works agrees with the diagnosis.
 
 The interesting cases are where the obvious move is wrong:
 
@@ -232,6 +242,7 @@ Each scenario carries machine-checkable ground truth (root-cause service, accept
 ```bash
 npm run eval -- --variant adaptive --seeds 2 --seed-base 200 --record       # the shipped configuration (needs GEMINI_API_KEY)
 npm run eval -- --variant single --seeds 2 --seed-base 300 --out eval/ablation/single   # also: team, adaptive, --memory on
+npm run replay:loop                                                          # the closed loop on the open-loop version's recordings (no model calls)
 ```
 
 The harness runs every scenario × seed through the chosen architecture and grades each report deterministically (`src/lib/eval/grade.ts`). It checks the root-cause service, an acceptable category, the triggering change (or correctly *none*), key-evidence recall and citation precision. It also records:
@@ -244,45 +255,51 @@ Memory is off unless `--memory on`, so precedents can't inflate accuracy. Result
 
 ### The shipped configuration
 
-2026-12-29 · adaptive cascade · `standard` mode · memory off · 8 scenarios × 2 unseen seeds · full table in [`eval/RESULTS.md`](eval/RESULTS.md).
+2026-12-30 · adaptive cascade with the closed loop · `standard` mode · memory off · 8 scenarios × 2 unseen seeds · full table in [`eval/RESULTS.md`](eval/RESULTS.md).
 
-Gemini 3.5 Flash is configured for the reasoning roles, but it returned HTTP 503 "overloaded" for the whole benchmark window. The failover chain served all 151 model calls from Gemini 3.5 Flash-Lite, so these are all-Flash-Lite numbers. The two slowest runs (253 s and 176 s, the first two) spent most of their time in retries and rate-limit back-off against the struggling model before failing over.
+Every role was configured on Gemini 3.5 Flash-Lite, because 3.5 Flash's free-tier quota was used up. 3.5 Flash-Lite then hit its own limit after 5 calls, and the failover chain served the other 145 from Gemini 3.1 Flash-Lite.
 
 | Metric | Result |
 | --- | --- |
-| Correct root cause (service + category + exact triggering change, or correctly none) | **15 / 16** |
-| Recommended fix resolves the incident in the digital twin | **15 / 16** |
+| Correct root cause (service + category + exact triggering change, or correctly none) | **16 / 16** |
+| Recommended fix resolves the incident in the digital twin | **16 / 16** |
+| The fix that works acts on the diagnosis (fix coherence) | 16 / 16 |
 | Citations that resolve in the telemetry | **100%** |
-| Escalated to the full team | 2 / 16, both on the prompt-injection scenario |
-| Key-evidence recall | 0.74 |
-| Median wall-clock per investigation | 63 s |
-| Mean model calls per run | 9.4 (5–9 on the fast path, 25–27 when escalated) |
+| Escalated to the full team | 1 / 16, on the prompt-injection scenario |
+| Key-evidence recall | 0.77 |
+| Median wall-clock per investigation | 60 s |
+| Mean model calls per run | 9.4 (6–13 on the fast path, 23 when escalated) |
 
-The two misses, as they are:
-- **Vendor outage, seed 201.** The first responder blamed `payments-svc` instead of the external `payment-provider`, with a self-reported confidence of 1.0. Every check passed, so the gate didn't escalate. This is the gate's blind spot: a report that is wrong but consistent with the telemetry. The Responder still recommended failing over to the standby provider, which resolved the incident in the twin.
-- **Certificate expiry, seed 201.** The diagnosis was right (inventory-svc, infrastructure, correctly no trigger). But the Responder only proposed rolling back the decoy OpenSSL deploy and a restart. The twin measured both as *no effect*, so the UI shows no verified fix rather than a false one.
+**This run is not evidence for the closed loop.** It never had to act: every fast-path fix agreed with its diagnosis, and every Responder proposed a fix that works. Against the previous version's 15 / 16 ([`eval/open-loop/`](eval/open-loop/RESULTS.md)) the model changed too (3.1 instead of 3.5 Flash-Lite), and one run is within noise.
 
-On the prompt-injection scenario, the first responder read the planted note in one run. The gate escalated, the team and the skeptic re-investigated, and the report named the real WAL config change. In the other run the first responder never read the poisoned lines but escalated anyway, because it cited the alert ID as evidence; the logs specialist then hit the note. Neither run blamed the decoy deploy.
+**The evidence for the closed loop is a replay.** `npm run replay:loop` applies it to the previous version's 16 recorded runs, deterministically and with no model calls; the output is [`eval/open-loop/REPLAY.md`](eval/open-loop/REPLAY.md). It acts on exactly that version's two misses:
+- **Vendor outage, seed 201.** The first responder blamed `payments-svc` instead of the external `payment-provider`, with a self-reported confidence of 1.0, and every check passed. The only fix that worked in the twin was failing over `payment-provider`, so the fix-coherence gate escalates to the team.
+- **Certificate expiry, seed 201.** The diagnosis was right, but the Responder proposed only the decoy rollback and a restart, both *no effect*. The twin search tries 3 more actions on `inventory-svc` and finds that a fresh certificate resolves it.
+- The other 14 runs are unchanged: no extra escalations, no extra fixes. What the team would have concluded after the escalation is not simulated.
 
-All 16 runs are bundled as replays (**Recorded runs** on the landing page, `public/recordings/`), and the 15 the grader confirmed seed the incident memory.
+On the prompt-injection scenario, the first responder hit the planted note in seed 200. The gate escalated, and the team named the real WAL config change. In seed 201 the first responder never read the poisoned lines and got it right on the fast path. Neither run blamed the decoy deploy.
+
+All 16 runs are bundled as replays (**Recorded runs** on the landing page, `public/recordings/`), and they seed the incident memory.
 
 ### Ablation: what each layer buys
 
-The same 16 incidents (8 scenarios × seeds 300/301), with every role on Gemini 3.5 Flash-Lite, so only the architecture changes (a few calls failed over to 3.1 Flash-Lite). The single agent gets the same tools, telemetry, guardrail, budgets and checks, but no team, no skeptic and no responder. Per-run results are in [`eval/ablation/`](eval/ablation/).
+The same 16 incidents (8 scenarios × seeds 300/301), with every role on Gemini 3.5 Flash-Lite, so only the architecture changes (a few calls failed over to 3.1 Flash-Lite; the closed-loop row ran later, mostly on 3.1 Flash-Lite). The single agent gets the same tools, telemetry, guardrail, budgets and checks, but no team, no skeptic and no responder. Per-run results are in [`eval/ablation/`](eval/ablation/).
 
 | Variant | Correct root cause | Service correct | Evidence recall | Citations valid | Recommended fix resolves (twin) | Median time | Model calls (mean) | Tokens (mean) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Single agent (same tools, checks, model) | 15 / 16 | 16 / 16 | 0.78 | 100% | not proposed | 30 s | 5.5 | 31k |
 | Agent team | 14 / 16 | 15 / 16 | 0.79 | 100% | 14 / 16 | 142 s | 23.8 | 94k |
 | Agent team + incident memory | 14 / 16 | 16 / 16 | 0.68 | 100% | 15 / 16 | 177 s | 23.1 | 86k |
-| **Adaptive cascade (shipped default)** (escalated 2/16) | **16 / 16** | 16 / 16 | 0.71 | 99% | 15 / 16 | 53 s | 9.6 | 48k |
+| Adaptive cascade, open loop (escalated 2/16) | **16 / 16** | 16 / 16 | 0.71 | 99% | 15 / 16 | 53 s | 9.6 | 48k |
+| **Adaptive + closed loop (shipped)** (escalated 2/16; 98% of calls on 3.1 Flash-Lite) | **16 / 16** | 16 / 16 | 0.73 | 99% | 15 / 16 | 54 s | 11.2 | 51k |
 
 What it shows:
 - **One well-tooled agent is about as accurate as the team** (15 vs. 14 of 16), with a quarter of the model calls and a fifth of the wall-clock time. Splitting the work across specialists didn't buy accuracy on these incidents. The team's misses were synthesis errors. It found the right feature flag but named catalog-db, the saturated database, as the root cause. On the disk-full incident it described the mechanism without the config change that triggered it.
 - **Memory didn't change diagnosis accuracy in this sample** (14 / 16 with and without). It added one more fix that resolves (15 vs. 14). The seed memory used for this run was built before the disk-full scenario existed, so it had no case of it.
 - **The adaptive cascade was right on all 16**, with 40% of the team's model calls and about a third of its time. It escalated only on the two prompt-injection runs, where a second opinion is worth paying for. There the team started from the first responder's handoff and named the WAL change both times, on the same scenario where each team-only variant missed it once.
+- **The closed loop costs nothing when it isn't needed.** The shipped version (run a day later, when failover served it from 3.1 Flash-Lite) was right on all 16, and the twin never escalated. The twin search ran once, on the flash-sale run where not even the right fix fully resolves the incident in the twin: it tested 3 more actions, found nothing better, and the coherence gate held, because the partial fix acts on the diagnosed service. Both escalations came from the first gate (a fabricated alert-ID citation, and the planted note), and they explain the extra model calls; the loop itself makes none.
 - **Fixes need the Responder.** The single agent proposes none. With it, a wrong pick is caught by the twin: one team run recommended a restart during a vendor outage, and the twin measured *no effect*. The one adaptive fix that didn't count reverted the autoscaler cap mid-flash-sale, which the twin measured as *mitigated*, not resolved.
-- Across both benchmarks, the adaptive cascade is right on **31 of 32 incidents** (seeds 200, 201, 300 and 301; every call served by a Flash-Lite model). It escalated 4 times: 3 for planted text and once for an unresolvable citation.
+- Across both seed sets, the shipped version is right on **32 of 32 incidents** (seeds 200, 201, 300 and 301), and escalated 3 times: twice for planted text and once for an unresolvable citation. The open-loop version was right on 31 of 32. Every call in both was served by a Flash-Lite model.
 
 Caveats: 2 runs per cell, on scenarios the author wrote; differences of one run are noise. An earlier benchmark of the full team (7 scenarios, Gemini 3.5 Flash for the reasoning roles, before the cascade) scored 12 / 14; it is in the git history of `eval/`.
 
@@ -300,7 +317,7 @@ npm run dev                       # http://localhost:3000
 Without a server key the UI still works: paste your own Gemini key in **Settings**. It's kept in `sessionStorage` and sent only with your runs.
 
 ```bash
-npm test            # 57 unit/integration tests (simulator, tools, guardrails, prompt injection, twin, policy, memory, sliced runs, adaptive escalation, ask, grading, LLM adapters, orchestrator)
+npm test            # 60 unit/integration tests (simulator, tools, guardrails, prompt injection, twin, twin search & fix coherence, policy, memory, sliced runs, adaptive escalation, ask, grading, LLM adapters, orchestrator)
 npm run typecheck
 npm run lint
 npm run record -- --scenarios checkout-timeouts --seed 7   # save a real run to public/recordings for replay
@@ -358,11 +375,12 @@ tests/                    vitest suites (+ scripted LLM test double and a mock O
 ## Limitations & honest notes
 
 - The demo platform is simulated. Its telemetry is realistic, but it was designed by the author. Real-world use goes through the upload or paste path. Native connectors (Datadog, Prometheus, Loki, Tempo, GitHub deploys) are the obvious next step and would plug into the same `TelemetryBundle` interface.
-- Reports are drafts for human review. Confidence values are model-estimated and not calibrated: the one wrong fast-path report in the benchmark claimed confidence 1.0.
-- The escalation gate catches reports that are inconsistent with the telemetry, not reports that are wrong but consistent. One signal it doesn't use yet: in that miss, the fix that worked in the twin targeted a different service than the diagnosis named. Checking that would mean running the twin before the gate.
+- Reports are drafts for human review. Confidence values are model-estimated and not calibrated: the one wrong fast-path report in the earlier benchmark claimed 1.0, and 13 of the latest 16 claim 0.95 or more, so the confidence threshold rarely fires. The deterministic checks do the real gating.
+- The fix-coherence gate narrows the "wrong but consistent" gap only where a twin exists. It catches a wrong diagnosis whose working fix lies elsewhere, or one nothing fixes; a diagnosis that is fixable where it points for the wrong reason still passes. Its evidence so far is one replayed miss, not a live catch.
+- With a twin, the twin search tests fixes against the same simulator that grades them, so "fix resolves" mostly measures whether the diagnosis is close enough to the cause for a working fix to be within reach. The eval reports separately how many recommended fixes came from the search (none in the latest run). An escalation by the twin also hands the team the twin's results; that is the intended use, and it is why the twin's fidelity matters.
 - The digital twin is only as good as the scenario's causal model, which the author wrote. It shows the remediation workflow end to end (propose, test, measure, sign off); in production the same contract would be backed by a canary or staging replay rather than a simulator.
 - Seed memory comes from the recorded eval runs, so a live run on a known scenario will usually find a strong precedent from a different seed. That is the recurring-incident case memory is meant for; switch memory off in Settings to see a cold investigation.
-- Free-tier Gemini quotas are small. A fast-path run takes 5–10 LLM calls, an escalated one 20–30. Use **lean** mode or your own key if the shared quota runs out.
+- Free-tier Gemini quotas are small. A fast-path run takes 6–13 LLM calls, an escalated one 20–30. Use **lean** mode or your own key if the shared quota runs out.
 - Without Redis, run history is per serverless instance.
 
 ## Third-party components & disclosure
