@@ -24,7 +24,7 @@ export function AblationSection({ variants }: { variants: VariantSummary[] }) {
       <div className="grid gap-4 lg:grid-cols-12">
         <h2 className="font-serif text-[32px] font-[420] leading-[1.1] tracking-[-0.015em] text-ink lg:col-span-5">What the architecture buys</h2>
         <p className="max-w-[58ch] text-[14.5px] leading-relaxed text-ink-2 lg:col-span-7 lg:pt-1.5">
-          An ablation on the same {runs} incidents ({scenarios.length} scenarios × 2 unseen seeds), with every role on the same model (Gemini 3.5 Flash-Lite) so only the architecture changes. The single agent gets the same tools, telemetry, guardrails and checks, but no team and no skeptic. Graded by code against ground truth.
+          An ablation on the same {runs} incidents ({scenarios.length} scenarios × 2 unseen seeds), with every role on the same model tier (Gemini Flash-Lite), so only the architecture changes. The single agent gets the same tools, telemetry, guardrails and checks, but no team and no skeptic. Graded by code against ground truth.
         </p>
       </div>
 

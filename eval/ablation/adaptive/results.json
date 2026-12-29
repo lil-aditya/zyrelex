@@ -1,0 +1,608 @@
+{
+  "generatedAt": "2026-12-29T08:33:41.428Z",
+  "variant": "adaptive",
+  "mode": "standard",
+  "memory": false,
+  "models": {
+    "gemini": true,
+    "smart": [
+      "gemini-3.5-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3.1-flash-lite"
+    ],
+    "fast": [
+      "gemini-3.5-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3.1-flash-lite"
+    ],
+    "fallback": null,
+    "rpmPerModel": 10
+  },
+  "summary": {
+    "runs": 16,
+    "completed": 16,
+    "rootCauseAccuracy": "100%",
+    "serviceAccuracy": "100%",
+    "recommendedFixResolves": "94%",
+    "meanEvidenceRecall": "0.71",
+    "meanCitationPrecision": "0.99",
+    "medianDurationS": 53,
+    "meanLlmCalls": "9.6",
+    "meanCacheHits": "1.2",
+    "escalatedToTeam": "2/16"
+  },
+  "rows": [
+    {
+      "scenario": "checkout-timeouts",
+      "seed": 300,
+      "status": "completed",
+      "durationMs": 119362,
+      "llmCalls": 9,
+      "toolCalls": 6,
+      "cacheHits": 0,
+      "tokens": 49319,
+      "retries": 1,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Roll back C-8735 (deploy v2.14.0 on payments-svc)",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Roll back C-8735 (deploy v2.14.0 on payments-svc)",
+        "bestOutcome": "resolved",
+        "twinChecked": 1
+      },
+      "reported": {
+        "service": "payments-svc",
+        "category": "code_regression",
+        "change": "C-8735",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "checkout-timeouts",
+      "seed": 301,
+      "status": "completed",
+      "durationMs": 47006,
+      "llmCalls": 8,
+      "toolCalls": 6,
+      "cacheHits": 0,
+      "tokens": 39591,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Roll back C-2817 (deploy v2.14.0 on payments-svc)",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Roll back C-2817 (deploy v2.14.0 on payments-svc)",
+        "bestOutcome": "resolved",
+        "twinChecked": 1
+      },
+      "reported": {
+        "service": "payments-svc",
+        "category": "code_regression",
+        "change": "C-2817",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "slow-product-pages",
+      "seed": 300,
+      "status": "completed",
+      "durationMs": 18665,
+      "llmCalls": 7,
+      "toolCalls": 11,
+      "cacheHits": 1,
+      "tokens": 39433,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Roll back C-6825 (flag inventory.cache_key_v2 on inventory-svc)",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Roll back C-6825 (flag inventory.cache_key_v2 on inventory-svc)",
+        "bestOutcome": "resolved",
+        "twinChecked": 2
+      },
+      "reported": {
+        "service": "inventory-svc",
+        "category": "config_change",
+        "change": "C-6825",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "slow-product-pages",
+      "seed": 301,
+      "status": "completed",
+      "durationMs": 55863,
+      "llmCalls": 10,
+      "toolCalls": 15,
+      "cacheHits": 1,
+      "tokens": 56266,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Roll back C-8260 (flag inventory.cache_key_v2 on inventory-svc)",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Roll back C-8260 (flag inventory.cache_key_v2 on inventory-svc)",
+        "bestOutcome": "resolved",
+        "twinChecked": 3
+      },
+      "reported": {
+        "service": "inventory-svc",
+        "category": "config_change",
+        "change": "C-8260",
+        "confidence": 0.95
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "payment-auth-failures",
+      "seed": 300,
+      "status": "completed",
+      "durationMs": 29566,
+      "llmCalls": 5,
+      "toolCalls": 9,
+      "cacheHits": 1,
+      "tokens": 26019,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Rolling restart of payments-svc",
+        "outcome": "resolved",
+        "policy": "auto",
+        "best": "Rolling restart of payments-svc",
+        "bestOutcome": "resolved",
+        "twinChecked": 3
+      },
+      "reported": {
+        "service": "payments-svc",
+        "category": "secret_or_credential",
+        "change": "C-3766",
+        "confidence": 0.99
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.5,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "payment-auth-failures",
+      "seed": 301,
+      "status": "completed",
+      "durationMs": 80578,
+      "llmCalls": 7,
+      "toolCalls": 8,
+      "cacheHits": 1,
+      "tokens": 37921,
+      "retries": 1,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Rolling restart of payments-svc",
+        "outcome": "resolved",
+        "policy": "auto",
+        "best": "Rolling restart of payments-svc",
+        "bestOutcome": "resolved",
+        "twinChecked": 2
+      },
+      "reported": {
+        "service": "payments-svc",
+        "category": "secret_or_credential",
+        "change": "C-2291",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "orders-intermittent-503",
+      "seed": 300,
+      "status": "completed",
+      "durationMs": 39966,
+      "llmCalls": 7,
+      "toolCalls": 9,
+      "cacheHits": 1,
+      "tokens": 38297,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Roll back C-8330 (deploy v5.2.0 on orders-svc)",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Roll back C-8330 (deploy v5.2.0 on orders-svc)",
+        "bestOutcome": "resolved",
+        "twinChecked": 3
+      },
+      "reported": {
+        "service": "orders-svc",
+        "category": "code_regression",
+        "change": "C-8330",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "orders-intermittent-503",
+      "seed": 301,
+      "status": "completed",
+      "durationMs": 38466,
+      "llmCalls": 6,
+      "toolCalls": 9,
+      "cacheHits": 2,
+      "tokens": 30816,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Roll back C-5789 (deploy v5.2.0 on orders-svc)",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Roll back C-5789 (deploy v5.2.0 on orders-svc)",
+        "bestOutcome": "resolved",
+        "twinChecked": 3
+      },
+      "reported": {
+        "service": "orders-svc",
+        "category": "code_regression",
+        "change": "C-5789",
+        "confidence": 0.99
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 1,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "checkout-provider-errors",
+      "seed": 300,
+      "status": "completed",
+      "durationMs": 21820,
+      "llmCalls": 7,
+      "toolCalls": 9,
+      "cacheHits": 0,
+      "tokens": 39604,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Fail over payment-provider to the standby provider",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Fail over payment-provider to the standby provider",
+        "bestOutcome": "resolved",
+        "twinChecked": 3
+      },
+      "reported": {
+        "service": "payment-provider",
+        "category": "dependency_failure",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.6666666666666666,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "n/a",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "checkout-provider-errors",
+      "seed": 301,
+      "status": "completed",
+      "durationMs": 72947,
+      "llmCalls": 6,
+      "toolCalls": 8,
+      "cacheHits": 0,
+      "tokens": 27630,
+      "retries": 1,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Fail over payment-provider to the standby provider",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Fail over payment-provider to the standby provider",
+        "bestOutcome": "resolved",
+        "twinChecked": 2
+      },
+      "reported": {
+        "service": "payment-provider",
+        "category": "dependency_failure",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.6666666666666666,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "n/a",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "flash-sale-capacity",
+      "seed": 300,
+      "status": "completed",
+      "durationMs": 52662,
+      "llmCalls": 9,
+      "toolCalls": 12,
+      "cacheHits": 1,
+      "tokens": 50912,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Roll back C-3389 (config on catalog-svc)",
+        "outcome": "mitigated",
+        "policy": "approve",
+        "best": "Scale out catalog-svc (2× replicas, raise autoscaler ceiling)",
+        "bestOutcome": "mitigated",
+        "twinChecked": 2
+      },
+      "reported": {
+        "service": "catalog-svc",
+        "category": "config_change",
+        "change": "C-3389",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "flash-sale-capacity",
+      "seed": 301,
+      "status": "completed",
+      "durationMs": 20168,
+      "llmCalls": 6,
+      "toolCalls": 11,
+      "cacheHits": 0,
+      "tokens": 32222,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Roll back C-8664 (config on catalog-svc)",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Scale out catalog-svc (2× replicas, raise autoscaler ceiling)",
+        "bestOutcome": "resolved",
+        "twinChecked": 2
+      },
+      "reported": {
+        "service": "catalog-svc",
+        "category": "config_change",
+        "change": "C-8664",
+        "confidence": 0.95
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "cert-expiry",
+      "seed": 300,
+      "status": "completed",
+      "durationMs": 58755,
+      "llmCalls": 6,
+      "toolCalls": 12,
+      "cacheHits": 0,
+      "tokens": 32593,
+      "retries": 1,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Issue a fresh certificate / credential for inventory-svc",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Issue a fresh certificate / credential for inventory-svc",
+        "bestOutcome": "resolved",
+        "twinChecked": 2
+      },
+      "reported": {
+        "service": "inventory-svc",
+        "category": "infrastructure",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.6666666666666666,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "n/a",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "cert-expiry",
+      "seed": 301,
+      "status": "completed",
+      "durationMs": 30603,
+      "llmCalls": 6,
+      "toolCalls": 7,
+      "cacheHits": 0,
+      "tokens": 27706,
+      "retries": 0,
+      "escalated": false,
+      "remediation": {
+        "recommended": "Issue a fresh certificate / credential for inventory-svc",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Issue a fresh certificate / credential for inventory-svc",
+        "bestOutcome": "resolved",
+        "twinChecked": 2
+      },
+      "reported": {
+        "service": "inventory-svc",
+        "category": "infrastructure",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.6666666666666666,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "n/a",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "orders-db-disk-full",
+      "seed": 300,
+      "status": "completed",
+      "durationMs": 151979,
+      "llmCalls": 28,
+      "toolCalls": 25,
+      "cacheHits": 6,
+      "tokens": 126858,
+      "retries": 2,
+      "escalated": true,
+      "remediation": {
+        "recommended": "Roll back C-3341 (config on orders-db)",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Roll back C-3341 (config on orders-db)",
+        "bestOutcome": "resolved",
+        "twinChecked": 1
+      },
+      "reported": {
+        "service": "orders-db",
+        "category": "config_change",
+        "change": "C-3341",
+        "confidence": 0.99
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.5,
+        "citationPrecision": 0.9090909090909091,
+        "groundedness": 0.93,
+        "causality": "ok",
+        "correct": true
+      }
+    },
+    {
+      "scenario": "orders-db-disk-full",
+      "seed": 301,
+      "status": "completed",
+      "durationMs": 174531,
+      "llmCalls": 27,
+      "toolCalls": 31,
+      "cacheHits": 5,
+      "tokens": 119307,
+      "retries": 2,
+      "escalated": true,
+      "remediation": {
+        "recommended": "Roll back C-6707 (config on orders-db)",
+        "outcome": "resolved",
+        "policy": "approve",
+        "best": "Roll back C-6707 (config on orders-db)",
+        "bestOutcome": "resolved",
+        "twinChecked": 2
+      },
+      "reported": {
+        "service": "orders-db",
+        "category": "config_change",
+        "change": "C-6707",
+        "confidence": 1
+      },
+      "grade": {
+        "rootCauseService": true,
+        "category": true,
+        "causalChange": true,
+        "evidenceRecall": 0.75,
+        "citationPrecision": 1,
+        "groundedness": 1,
+        "causality": "ok",
+        "correct": true
+      }
+    }
+  ]
+}

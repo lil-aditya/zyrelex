@@ -1,7 +1,7 @@
 [
  {
   "id": "INC-20261127-uts200",
-  "createdAt": 1798185108190,
+  "createdAt": 1798531515867,
   "incidentAt": 1795784580000,
   "title": "High 5xx rate on POST /api/checkout",
   "source": {
@@ -48,7 +48,7 @@
    "service": "payments-svc",
    "category": "code_regression",
    "triggerKind": "deploy",
-   "summary": "On 2026-11-27 at 13:03 UTC, an alert triggered for elevated 5xx error rates (31%) on POST /api/checkout. The root cause was deployment C-5247 to payments-svc at 12:57 UTC, which introduced an N+1 database query loop per SKU during fraud validation within open transactions. At 13:00 UTC, this caused an 801% spike in query volume on payments-db and severe connection pool exhaustion in payments-svc, "
+   "summary": "At 13:00 UTC on 2026-11-27, customers experienced a 31% 5xx error rate and ~30s p99 latency on POST /api/checkout. The root cause was deployment C-5247 on payments-svc at 12:57 UTC, which introduced synchronous per-SKU fraud rule lookups inside open database transactions. This held connections open, exhausted the payments-db connection pool (max 50), and caused widespread connection acquisition ti"
   },
   "remediation": {
    "label": "Roll back C-5247 (deploy v2.14.0 on payments-svc)",
@@ -57,14 +57,14 @@
    "recoveredAfterMin": 3
   },
   "verification": {
-   "citations": "10/10",
+   "citations": "7/7",
    "causality": "ok"
   },
   "runId": "checkout-timeouts-200"
  },
  {
   "id": "INC-20261128-uts201",
-  "createdAt": 1798185271476,
+  "createdAt": 1798531691605,
   "incidentAt": 1795874460000,
   "title": "High 5xx rate on POST /api/checkout",
   "source": {
@@ -111,7 +111,7 @@
    "service": "payments-svc",
    "category": "code_regression",
    "triggerKind": "deploy",
-   "summary": "At 14:01 UTC on 2026-11-28, alert ALRT-95681 fired for high 5xx error rates on web-gateway POST /api/checkout. Investigation revealed that deploy C-9497 on payments-svc at 13:55 UTC introduced unindexed per-SKU database queries inside active transactions. This triggered an 805% query volume spike on payments-db at 13:58 UTC, exhausted payments-svc's connection pool, and caused upstream timeouts re"
+   "summary": "An incident occurred at 13:58 UTC on 2026-11-28 where POST /api/checkout experienced high 5xx errors and ~30s p99 latency. The root cause was deployment C-9497 on payments-svc, which introduced synchronous per-SKU fraud rule database lookups inside transactions, causing database query saturation, connection pool exhaustion, and widespread timeouts."
   },
   "remediation": {
    "label": "Roll back C-9497 (deploy v2.14.0 on payments-svc)",
@@ -120,14 +120,14 @@
    "recoveredAfterMin": 3
   },
   "verification": {
-   "citations": "12/12",
+   "citations": "7/7",
    "causality": "ok"
   },
   "runId": "checkout-timeouts-201"
  },
  {
   "id": "INC-20261127-ges200",
-  "createdAt": 1798185353269,
+  "createdAt": 1798531718123,
   "incidentAt": 1795784520000,
   "title": "p99 latency SLO breach on GET /api/products/{id}",
   "source": {
@@ -172,7 +172,7 @@
    "service": "inventory-svc",
    "category": "config_change",
    "triggerKind": "feature_flag",
-   "summary": "At 13:02 UTC on 2026-11-27, an alert fired for a p99 latency SLO breach on GET /api/products/{id} via web-gateway. Investigation revealed that a feature flag change (C-1408) deployed to inventory-svc at 12:57 UTC introduced timestamp-based cache keys, destroying cache hit rates and triggering a cache miss storm on catalog-db. The resulting database saturation cascaded upstream into catalog-svc and"
+   "summary": "An incident occurred at 12:58 UTC when feature flag C-1408 introduced a volatile timestamp into inventory cache keys, causing 100% cache misses, a 559% surge in catalog database queries, and severe latency spikes (p99 ~6.4s) on product detail pages at the web-gateway. Rolling back feature flag C-1408 immediately restores normal caching behavior and latency."
   },
   "remediation": {
    "label": "Roll back C-1408 (flag inventory.cache_key_v2 on inventory-svc)",
@@ -181,14 +181,14 @@
    "recoveredAfterMin": 6
   },
   "verification": {
-   "citations": "8/8",
+   "citations": "7/7",
    "causality": "ok"
   },
   "runId": "slow-product-pages-200"
  },
  {
   "id": "INC-20261128-ges201",
-  "createdAt": 1798185424209,
+  "createdAt": 1798531803610,
   "incidentAt": 1795874880000,
   "title": "p99 latency SLO breach on GET /api/products/{id}",
   "source": {
@@ -236,7 +236,7 @@
    "service": "inventory-svc",
    "category": "config_change",
    "triggerKind": "feature_flag",
-   "summary": "At 14:08 UTC, an alert fired for p99 latency SLO breaches on GET /api/products/{id} via web-gateway. Investigation revealed that feature flag change C-5093 introduced a dynamic timestamp into inventory-svc cache keys at 14:03 UTC, invalidating cache entries and causing cache hit rates to collapse at 14:04 UTC. This triggered a massive database query storm on catalog-db, memory saturation on redis-"
+   "summary": "At 14:04 UTC, feature flag C-5093 updated inventory cache keys to include a requested_at timestamp, instantly destroying cache hit rates. The resulting surge in database queries overwhelmed catalog-db, causing cascading timeouts across inventory-svc, catalog-svc, and web-gateway, culminating in a SEV2 p99 latency SLO breach on product detail pages."
   },
   "remediation": {
    "label": "Roll back C-5093 (flag inventory.cache_key_v2 on inventory-svc)",
@@ -245,14 +245,68 @@
    "recoveredAfterMin": 6
   },
   "verification": {
-   "citations": "9/9",
+   "citations": "6/6",
    "causality": "ok"
   },
   "runId": "slow-product-pages-201"
  },
  {
+  "id": "INC-20261127-res200",
+  "createdAt": 1798531863284,
+  "incidentAt": 1795784700000,
+  "title": "orders-svc error ratio above 50%",
+  "source": {
+   "kind": "scenario",
+   "scenarioId": "payment-auth-failures",
+   "seed": 200
+  },
+  "fingerprint": {
+   "alert": {
+    "service": "orders-svc",
+    "metric": "error_rate"
+   },
+   "anomalies": {
+    "orders-svc/error_rate:up": 1,
+    "payments-svc/error_rate:up": 1,
+    "payments-svc/provider_error_rate:up": 1,
+    "payments-db/query_latency_ms:up": 1,
+    "web-gateway/error_rate:up": 0.7905,
+    "notification-svc/rps:down": 0.7183596384729529,
+    "payments-svc/rps:up": 0.7041735747575095,
+    "kafka/publish_rate:down": 0.6094133215136861,
+    "payments-svc/latency_p99_ms:down": 0.5649436493629129,
+    "payments-svc/latency_p50_ms:down": 0.5453887884267631,
+    "payments-svc/provider_latency_ms:down": 0.5011736139214893
+   },
+   "signatures": [
+    "payments-svc|PaymentProviderError: <n> Unauthorized - {\"error\":\"invalid_api_key\",\"message\":\"A",
+    "orders-svc|checkout failed for order <id>: payments-svc returned PROVIDER_AUTH_FAILED",
+    "payments-svc|provider call failed with non-retryable status <n>, not retrying",
+    "web-gateway|POST /api/checkout <n> upstream=orders-svc <n>ms",
+    "catalog-svc|deprecated endpoint /v<n>/products called by client=ios-app/<n>"
+   ]
+  },
+  "diagnosis": {
+   "service": "payments-svc",
+   "category": "secret_or_credential",
+   "triggerKind": "secret_rotation",
+   "summary": "At 13:05 UTC, alert ALRT-64209 fired for high error rates in orders-svc. Investigation revealed that a scheduled Vault secret rotation (C-7844) at 13:02 UTC immediately revoked the active payment provider API key with zero grace period. Because payments-svc held the old revoked key in memory, all payment charges failed with HTTP 401 Unauthorized, crashing checkout and driving orders-svc error rate"
+  },
+  "remediation": {
+   "label": "Rolling restart of payments-svc",
+   "type": "restart_service",
+   "outcome": "resolved",
+   "recoveredAfterMin": 2
+  },
+  "verification": {
+   "citations": "5/5",
+   "causality": "ok"
+  },
+  "runId": "payment-auth-failures-200"
+ },
+ {
   "id": "INC-20261128-res201",
-  "createdAt": 1798254757336,
+  "createdAt": 1798531932108,
   "incidentAt": 1795874340000,
   "title": "orders-svc error ratio above 50%",
   "source": {
@@ -290,7 +344,7 @@
    "service": "payments-svc",
    "category": "secret_or_credential",
    "triggerKind": "secret_rotation",
-   "summary": "At 13:57 UTC, orders-svc experienced a sharp surge in 5xx errors (reaching 54%), severely impacting customer checkouts and revenue. The root cause was a secret rotation (C-2289) at 13:56 UTC that immediately revoked the payment provider API key without a grace period. This caused payments-svc calls to the payment provider to fail with HTTP 401 Unauthorized, cascading into orders-svc checkout failu"
+   "summary": "An incident occurred at 13:57 UTC on 2026-11-28 where checkout failed completely, causing orders-svc error rate to spike to 54%. The root cause was a scheduled secret rotation (C-2289) of payment-provider API keys with a 0-second grace period that immediately revoked the active API key. Because payments-svc did not hot-reload the new credential, subsequent payment requests received 401 Unauthorize"
   },
   "remediation": {
    "label": "Rolling restart of payments-svc",
@@ -299,14 +353,14 @@
    "recoveredAfterMin": 2
   },
   "verification": {
-   "citations": "12/12",
+   "citations": "9/9",
    "causality": "ok"
   },
   "runId": "payment-auth-failures-201"
  },
  {
   "id": "INC-20261127-503200",
-  "createdAt": 1798254946487,
+  "createdAt": 1798531962563,
   "incidentAt": 1795784460000,
   "title": "Intermittent 503s from orders-svc",
   "source": {
@@ -340,7 +394,7 @@
    "service": "orders-svc",
    "category": "code_regression",
    "triggerKind": "deploy",
-   "summary": "At 13:01 UTC, an alert fired for intermittent 503 errors originating from web-gateway when proxying requests to orders-svc. The root cause was deployment C-1503 to orders-svc, which introduced an unbounded in-process memoization cache with timestamped keys (`id:Date.now()`). This caused a severe memory leak, leading to heavy GC latency spikes, JS heap exhaustion, container OOM kills (exit code 137"
+   "summary": "A code deployment (C-1503) introducing an unbounded in-process cache in orders-svc at 12:19 UTC caused a progressive memory leak. As heap memory was exhausted, pods crashed with OOM errors starting at 12:56 UTC, causing upstream web-gateway 503 errors on checkout and order history."
   },
   "remediation": {
    "label": "Roll back C-1503 (deploy v5.2.0 on orders-svc)",
@@ -349,14 +403,14 @@
    "recoveredAfterMin": 3
   },
   "verification": {
-   "citations": "11/11",
+   "citations": "7/7",
    "causality": "ok"
   },
   "runId": "orders-intermittent-503-200"
  },
  {
   "id": "INC-20261128-503201",
-  "createdAt": 1798255115070,
+  "createdAt": 1798532044339,
   "incidentAt": 1795874880000,
   "title": "Intermittent 503s from orders-svc",
   "source": {
@@ -391,7 +445,7 @@
    "service": "orders-svc",
    "category": "code_regression",
    "triggerKind": "deploy",
-   "summary": "An intermittent 503 error rate spike affecting order history and checkout at web-gateway was caused by a memory leak in orders-svc. Deploy C-8024 introduced an unbounded in-memory cache using dynamic timestamp keys, leading to unchecked memory growth, OOM pod restart loops, and missing healthy upstream instances."
+   "summary": "An e-commerce platform incident caused intermittent 503 errors from orders-svc via web-gateway. The root cause was a code regression in orders-svc v5.2.0 (C-8024) that introduced an unbounded in-process Map cache with a faulty key format (`${id}:${Date.now()}`), resulting in a severe memory leak, heap exhaustion, frequent OOMKilled restarts, and intermittent upstream connection failures."
   },
   "remediation": {
    "label": "Roll back C-8024 (deploy v5.2.0 on orders-svc)",
@@ -400,14 +454,14 @@
    "recoveredAfterMin": 3
   },
   "verification": {
-   "citations": "11/11",
+   "citations": "6/6",
    "causality": "ok"
   },
   "runId": "orders-intermittent-503-201"
  },
  {
   "id": "INC-20261127-ors200",
-  "createdAt": 1798255178658,
+  "createdAt": 1798532107798,
   "incidentAt": 1795784580000,
   "title": "Checkout error rate above 5%",
   "source": {
@@ -449,7 +503,7 @@
   "diagnosis": {
    "service": "payment-provider",
    "category": "dependency_failure",
-   "summary": "At 13:03 UTC, an alert fired for web-gateway checkout error rates above 5%. Investigation revealed that an external outage at the payment-provider starting at 13:00 UTC caused requests in payments-svc and orders-svc to fail with 10s timeouts and 503 errors, leading to a 41% error rate on POST /api/checkout."
+   "summary": "At 13:00 UTC, the external payment-provider experienced a severe outage and latency spike. This caused payments-svc, orders-svc, and web-gateway to experience widespread timeouts and 503 errors, resulting in an elevated checkout error rate of 41% and a p99 latency of 11 seconds."
   },
   "remediation": {
    "label": "Fail over payment-provider to the standby provider",
@@ -458,72 +512,14 @@
    "recoveredAfterMin": 2
   },
   "verification": {
-   "citations": "11/11",
+   "citations": "8/8",
    "causality": "n/a"
   },
   "runId": "checkout-provider-errors-200"
  },
  {
-  "id": "INC-20261128-ors201",
-  "createdAt": 1798255327296,
-  "incidentAt": 1795874760000,
-  "title": "Checkout error rate above 5%",
-  "source": {
-   "kind": "scenario",
-   "scenarioId": "checkout-provider-errors",
-   "seed": 201
-  },
-  "fingerprint": {
-   "alert": {
-    "service": "web-gateway",
-    "metric": "error_rate"
-   },
-   "anomalies": {
-    "web-gateway/latency_p99_ms:up": 1,
-    "orders-svc/error_rate:up": 1,
-    "orders-svc/latency_p50_ms:up": 1,
-    "orders-svc/latency_p99_ms:up": 1,
-    "payments-svc/error_rate:up": 1,
-    "payments-svc/latency_p50_ms:up": 1,
-    "payments-svc/latency_p99_ms:up": 1,
-    "payments-svc/provider_latency_ms:up": 1,
-    "payments-svc/provider_error_rate:up": 1,
-    "payment-provider/probe_latency_ms:up": 1,
-    "web-gateway/error_rate:up": 0.7402500000000001,
-    "payment-provider/probe_success_rate:down": 0.6488,
-    "kafka/publish_rate:down": 0.6295081967213114,
-    "payments-svc/db_pool_in_use:up": 0.6023472278429786,
-    "payments-svc/db_pool_wait_ms:up": 0.521408336705787
-   },
-   "signatures": [
-    "orders-svc|payments-svc POST /v<n>/charge failed: <n> Bad Gateway (PAYMENT_PROVIDER_UNAVAIL",
-    "payments-svc|retrying provider call (attempt <n>/<n>) after <n>",
-    "payments-svc|PaymentProviderError: <n> Service Unavailable from api.payment-provider.example ",
-    "web-gateway|POST /api/checkout <n> upstream=orders-svc <n>ms",
-    "payments-svc|PaymentProviderError: request timed out after <n>ms (POST /v<n>/charges)",
-    "auth-svc|JWKS cache refresh took <n>ms"
-   ]
-  },
-  "diagnosis": {
-   "service": "payment-provider",
-   "category": "dependency_failure",
-   "summary": "An external outage at the payment-provider starting at 14:03 UTC caused widespread checkout failures, resulting in a 41% 5xx error rate and 11s p99 latency on POST /api/checkout at web-gateway. Independent probe metrics, distributed traces, and service logs confirm that downstream calls to the payment-provider timed out or returned 503 errors. Alternative hypotheses involving code regressions and "
-  },
-  "remediation": {
-   "label": "Fail over payment-provider to the standby provider",
-   "type": "failover_dependency",
-   "outcome": "resolved",
-   "recoveredAfterMin": 2
-  },
-  "verification": {
-   "citations": "13/13",
-   "causality": "n/a"
-  },
-  "runId": "checkout-provider-errors-201"
- },
- {
   "id": "INC-20261127-ity200",
-  "createdAt": 1798255451709,
+  "createdAt": 1798532182936,
   "incidentAt": 1795784580000,
   "title": "Product page p99 above SLO, 504s rising",
   "source": {
@@ -568,7 +564,7 @@
    "service": "catalog-svc",
    "category": "config_change",
    "triggerKind": "config",
-   "summary": "At 13:03 UTC on November 27, 2026, web-gateway alerted that GET /api/products/{id} p99 latency exceeded SLO with rising 504 errors. The incident was caused by a prior FinOps configuration change (C-4892) that lowered catalog-svc's maximum replicas from 16 to 6. When a flash sale banner launched at 12:58 UTC (C-2142), a 228% traffic surge at 13:00 UTC overwhelmed the restricted replica pool, leadin"
+   "summary": "Starting at 13:00 UTC, a flash sale launch drove a +228% traffic surge to catalog-svc. However, a recent FinOps config change had lowered catalog-svc's maximum replicas from 16 to 6. This artificial ceiling prevented the service from scaling, leading to severe CPU throttling, high event loop lag, request queue backups, and 504 gateway timeouts for users loading product pages."
   },
   "remediation": {
    "label": "Scale out catalog-svc (2× replicas, raise autoscaler ceiling)",
@@ -584,7 +580,7 @@
  },
  {
   "id": "INC-20261128-ity201",
-  "createdAt": 1798255545460,
+  "createdAt": 1798532215494,
   "incidentAt": 1795874580000,
   "title": "Product page p99 above SLO, 504s rising",
   "source": {
@@ -626,7 +622,7 @@
    "service": "catalog-svc",
    "category": "config_change",
    "triggerKind": "config",
-   "summary": "At 14:03 UTC, an alert fired for high p99 latency and rising 504 errors on web-gateway for GET /api/products/{id}. Investigation revealed that a FinOps config change at 13:10 had reduced catalog-svc's maximum replica ceiling from 16 to 6. When a flash sale launched at 13:58, traffic to catalog-svc surged by 222%, causing severe CPU saturation and request queuing because the service could not scale"
+   "summary": "An incident occurred at 14:00 UTC when a flash sale launched, driving a massive surge in product page traffic. Because a FinOps config change (C-7394) had previously lowered catalog-svc's maximum replica count from 16 to 6, the service could not scale out sufficiently. The 6 running replicas became CPU-exhausted and throttled, causing widespread request timeouts and 504 Gateway Timeouts on web-gat"
   },
   "remediation": {
    "label": "Scale out catalog-svc (2× replicas, raise autoscaler ceiling)",
@@ -635,14 +631,64 @@
    "recoveredAfterMin": 3
   },
   "verification": {
-   "citations": "11/11",
+   "citations": "9/9",
    "causality": "ok"
   },
   "runId": "flash-sale-capacity-201"
  },
  {
+  "id": "INC-20261127-iry200",
+  "createdAt": 1798532263255,
+  "incidentAt": 1795784400000,
+  "title": "5xx on checkout and product pages",
+  "source": {
+   "kind": "scenario",
+   "scenarioId": "cert-expiry",
+   "seed": 200
+  },
+  "fingerprint": {
+   "alert": {
+    "service": "web-gateway",
+    "metric": "error_rate"
+   },
+   "anomalies": {
+    "web-gateway/error_rate:up": 1,
+    "catalog-svc/error_rate:up": 1,
+    "orders-svc/error_rate:up": 1,
+    "inventory-svc/rps:down": 0.7730393700787402,
+    "payments-svc/rps:down": 0.7412935323383085,
+    "kafka/publish_rate:down": 0.6207212864632032,
+    "inventory-svc/cpu_pct:down": 0.5663743873375606
+   },
+   "signatures": [
+    "inventory-svc|http: TLS handshake error from <n>.<n>:<n>: remote error: tls: bad certificate",
+    "orders-svc|reserve_stock failed for order <id>: x<n>: certificate has expired or is not yet",
+    "catalog-svc|get_stock failed: x<n>: certificate has expired or is not yet valid: current tim",
+    "web-gateway|POST /api/checkout <n> upstream=orders-svc <n>ms",
+    "web-gateway|GET /api/products/sku-<n> <n> upstream=catalog-svc <n>ms",
+    "web-gateway|client closed request before response (<n>) path=/api/auth/login"
+   ]
+  },
+  "diagnosis": {
+   "service": "inventory-svc",
+   "category": "infrastructure",
+   "summary": "An SEV1 incident occurred at 12:58 UTC on 2026-11-27 affecting product and checkout pages across web-gateway. The root cause was the expiration of inventory-svc's TLS certificate because cert-manager failed to auto-renew it due to a missing ACME account key. Manually renewing the certificate restores service."
+  },
+  "remediation": {
+   "label": "Issue a fresh certificate / credential for inventory-svc",
+   "type": "rotate_credential",
+   "outcome": "resolved",
+   "recoveredAfterMin": 2
+  },
+  "verification": {
+   "citations": "9/9",
+   "causality": "n/a"
+  },
+  "runId": "cert-expiry-200"
+ },
+ {
   "id": "INC-20261128-iry201",
-  "createdAt": 1798256492957,
+  "createdAt": 1798532300268,
   "incidentAt": 1795874460000,
   "title": "5xx on checkout and product pages",
   "source": {
@@ -676,19 +722,131 @@
   },
   "diagnosis": {
    "service": "inventory-svc",
-   "category": "secret_or_credential",
-   "summary": "At 14:01 UTC, an alert fired for 5xx errors on checkout and product pages across web-gateway. Investigation revealed that the inventory-svc TLS certificate expired at 13:58:00 UTC due to a cert-manager certificate renewal failure starting at 13:05 UTC. Upstream callers (catalog-svc and orders-svc) failed with x509 certificate expiration errors, causing a 45 percent drop in checkout success and wid"
+   "category": "infrastructure",
+   "summary": "At 13:58 UTC on 2026-11-28, the TLS certificate for inventory-svc expired because cert-manager failed to renew it due to a missing ACME account key on the internal-ca issuer. This caused TLS handshake and x509 expiration errors across all calls from orders-svc and catalog-svc to inventory-svc, leading to 5xx errors on checkout and product pages via web-gateway starting at 13:59 UTC."
   },
   "remediation": {
-   "label": "Issue a fresh certificate / credential for inventory-svc",
-   "type": "rotate_credential",
-   "outcome": "resolved",
-   "recoveredAfterMin": 2
+   "label": "Rolling restart of inventory-svc",
+   "type": "restart_service",
+   "outcome": "no_effect",
+   "recoveredAfterMin": null
   },
   "verification": {
-   "citations": "11/11",
+   "citations": "8/8",
    "causality": "n/a"
   },
   "runId": "cert-expiry-201"
+ },
+ {
+  "id": "INC-20261127-ull200",
+  "createdAt": 1798532735971,
+  "incidentAt": 1795784400000,
+  "title": "orders-svc 5xx above 40% on checkout",
+  "source": {
+   "kind": "scenario",
+   "scenarioId": "orders-db-disk-full",
+   "seed": 200
+  },
+  "fingerprint": {
+   "alert": {
+    "service": "orders-svc",
+    "metric": "error_rate"
+   },
+   "anomalies": {
+    "orders-svc/error_rate:up": 1,
+    "orders-svc/latency_p99_ms:up": 1,
+    "orders-svc/db_pool_wait_ms:up": 1,
+    "orders-db/query_latency_ms:up": 1,
+    "web-gateway/error_rate:up": 0.8500000000000001,
+    "orders-db/connections:down": 0.6628571428571428,
+    "orders-db/disk_used_pct:up": 0.6559738134206219,
+    "kafka/publish_rate:down": 0.651290877796902,
+    "notification-svc/rps:down": 0.6265060240963856,
+    "orders-db/queries_per_s:down": 0.5627575528302219
+   },
+   "signatures": [
+    "orders-svc|create_order failed for <id>: orders-db: FATAL: the database system is in recove",
+    "orders-db|ERROR: could not extend file \"base/<n>/<n>\": No space left on device",
+    "notification-svc|email-provider responded <n> Too Many Requests, retrying in <n>s",
+    "web-gateway|POST /api/checkout <n> upstream=orders-svc <n>ms",
+    "web-gateway|GET /api/orders <n> upstream=orders-svc <n>ms",
+    "orders-db|PANIC: could not write to file \"pg_wal/xlogtemp.<n>\": No space left on device",
+    "auth-svc|JWKS cache refresh took <n>ms",
+    "orders-svc|order note truncated to <n> chars for <id>: note=\"Please leave the parcel with t"
+   ]
+  },
+  "diagnosis": {
+   "service": "orders-db",
+   "category": "config_change",
+   "triggerKind": "config",
+   "summary": "An incorrect configuration change (C-1478) at 12:10 UTC redirected orders-db WAL archiving to an S3 bucket lacking permissions, leading to S3 AccessDenied errors and disk space exhaustion. At 12:57 UTC, orders-db ran out of disk space, triggering a database panic and recovery mode, which caused a 46% error rate spike on orders-svc checkout and order history requests starting at 12:58 UTC."
+  },
+  "remediation": {
+   "label": "Roll back C-1478 (config on orders-db)",
+   "type": "rollback_change",
+   "outcome": "resolved",
+   "recoveredAfterMin": 4
+  },
+  "verification": {
+   "citations": "8/8",
+   "causality": "ok"
+  },
+  "runId": "orders-db-disk-full-200"
+ },
+ {
+  "id": "INC-20261128-ull201",
+  "createdAt": 1798532849557,
+  "incidentAt": 1795874760000,
+  "title": "orders-svc 5xx above 40% on checkout",
+  "source": {
+   "kind": "scenario",
+   "scenarioId": "orders-db-disk-full",
+   "seed": 201
+  },
+  "fingerprint": {
+   "alert": {
+    "service": "orders-svc",
+    "metric": "error_rate"
+   },
+   "anomalies": {
+    "orders-svc/error_rate:up": 1,
+    "orders-svc/latency_p99_ms:up": 1,
+    "orders-svc/db_pool_wait_ms:up": 1,
+    "orders-db/query_latency_ms:up": 1,
+    "web-gateway/error_rate:up": 0.8465,
+    "orders-db/queries_per_s:down": 0.6702780829045499,
+    "orders-db/disk_used_pct:up": 0.658360655737705,
+    "kafka/publish_rate:down": 0.6384324834749768,
+    "orders-db/connections:down": 0.6203336480956878,
+    "notification-svc/rps:down": 0.5856833384912037
+   },
+   "signatures": [
+    "orders-svc|create_order failed for <id>: orders-db: FATAL: the database system is in recove",
+    "orders-db|ERROR: could not extend file \"base/<n>/<n>\": No space left on device",
+    "web-gateway|POST /api/checkout <n> upstream=orders-svc <n>ms",
+    "web-gateway|GET /api/orders <n> upstream=orders-svc <n>ms",
+    "orders-svc|kafka producer retry (NOT_LEADER_FOR_PARTITION) topic=order.created",
+    "payments-svc|<n>DS challenge required for card bin <n>",
+    "orders-svc|order note truncated to <n> chars for <id>: note=\"Ring the bell twice, the inter",
+    "orders-db|PANIC: could not write to file \"pg_wal/xlogtemp.<n>\": No space left on device"
+   ]
+  },
+  "diagnosis": {
+   "service": "orders-db",
+   "category": "config_change",
+   "triggerKind": "config",
+   "summary": "At 14:06 UTC on 2026-11-28, an alert fired for high 5xx error rates on orders-svc. Investigation revealed that configuration change C-5288 at 13:17 UTC misconfigured the WAL archive destination for orders-db, leading to gradual disk exhaustion that reached 100.7% capacity at 14:03 UTC. This triggered database panics, forced orders-db into recovery mode, and caused widespread query failures and a 4"
+  },
+  "remediation": {
+   "label": "Roll back C-5288 (config on orders-db)",
+   "type": "rollback_change",
+   "outcome": "resolved",
+   "recoveredAfterMin": 4
+  },
+  "verification": {
+   "citations": "8/8",
+   "causality": "ok"
+  },
+  "runId": "orders-db-disk-full-201"
  }
 ]

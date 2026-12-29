@@ -3,126 +3,144 @@
     "file": "checkout-timeouts-200",
     "title": "Checkout timeouts during lunch peak",
     "rootCause": "payments-svc · code regression",
-    "durationMs": 273717,
-    "model": "gemini/gemini-3.6-flash, gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-25T07:51:48.203Z",
+    "durationMs": 252945,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-29T08:05:15.873Z",
     "fix": "Roll back C-5247 (deploy v2.14.0 on payments-svc) · resolved"
   },
   {
     "file": "checkout-timeouts-201",
     "title": "Checkout timeouts during lunch peak",
     "rootCause": "payments-svc · code regression",
-    "durationMs": 163227,
-    "model": "gemini/gemini-3.6-flash, gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-25T07:54:31.483Z",
+    "durationMs": 175695,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-29T08:08:11.615Z",
     "fix": "Roll back C-9497 (deploy v2.14.0 on payments-svc) · resolved"
   },
   {
     "file": "slow-product-pages-200",
     "title": "Product pages crawling",
     "rootCause": "inventory-svc · config change",
-    "durationMs": 81732,
+    "durationMs": 26363,
     "model": "gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-25T07:55:53.276Z",
+    "recordedAt": "2026-12-29T08:08:38.132Z",
     "fix": "Roll back C-1408 (flag inventory.cache_key_v2 on inventory-svc) · resolved"
   },
   {
     "file": "slow-product-pages-201",
     "title": "Product pages crawling",
     "rootCause": "inventory-svc · config change",
-    "durationMs": 70882,
+    "durationMs": 85401,
     "model": "gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-25T07:57:04.217Z",
+    "recordedAt": "2026-12-29T08:10:03.615Z",
     "fix": "Roll back C-5093 (flag inventory.cache_key_v2 on inventory-svc) · resolved"
   },
   {
     "file": "payment-auth-failures-200",
     "title": "Checkouts failing, payments fast but wrong",
-    "rootCause": "payment-provider · secret or credential",
-    "durationMs": 102178,
+    "rootCause": "payments-svc · secret or credential",
+    "durationMs": 59645,
     "model": "gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-25T07:58:46.468Z",
-    "fix": "Roll back C-7844 (secret rotation on payments-svc) · resolved"
+    "recordedAt": "2026-12-29T08:11:03.290Z",
+    "fix": "Rolling restart of payments-svc · resolved"
   },
   {
     "file": "payment-auth-failures-201",
     "title": "Checkouts failing, payments fast but wrong",
     "rootCause": "payments-svc · secret or credential",
-    "durationMs": 189548,
-    "model": "gemini/gemini-3.6-flash, gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-26T03:12:37.341Z",
+    "durationMs": 68784,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-29T08:12:12.118Z",
     "fix": "Rolling restart of payments-svc · resolved"
   },
   {
     "file": "orders-intermittent-503-200",
     "title": "Intermittent 503s on order APIs",
     "rootCause": "orders-svc · code regression",
-    "durationMs": 189110,
-    "model": "gemini/gemini-3.6-flash, gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-26T03:15:46.490Z",
+    "durationMs": 30381,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-29T08:12:42.573Z",
     "fix": "Roll back C-1503 (deploy v5.2.0 on orders-svc) · resolved"
   },
   {
     "file": "orders-intermittent-503-201",
     "title": "Intermittent 503s on order APIs",
     "rootCause": "orders-svc · code regression",
-    "durationMs": 168548,
-    "model": "gemini/gemini-3.6-flash, gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-26T03:18:35.074Z",
+    "durationMs": 81657,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-29T08:14:04.365Z",
     "fix": "Roll back C-8024 (deploy v5.2.0 on orders-svc) · resolved"
   },
   {
     "file": "checkout-provider-errors-200",
     "title": "Checkout errors right after a payments deploy",
     "rootCause": "payment-provider · dependency failure",
-    "durationMs": 63545,
+    "durationMs": 63101,
     "model": "gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-26T03:19:38.660Z",
+    "recordedAt": "2026-12-29T08:15:07.815Z",
     "fix": "Fail over payment-provider to the standby provider · resolved"
   },
   {
     "file": "checkout-provider-errors-201",
     "title": "Checkout errors right after a payments deploy",
-    "rootCause": "payment-provider · dependency failure",
-    "durationMs": 148616,
+    "rootCause": "payments-svc · dependency failure",
+    "durationMs": 18003,
     "model": "gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-26T03:22:07.298Z",
+    "recordedAt": "2026-12-29T08:15:25.923Z",
     "fix": "Fail over payment-provider to the standby provider · resolved"
   },
   {
     "file": "flash-sale-capacity-200",
     "title": "Flash sale: product pages timing out",
     "rootCause": "catalog-svc · config change",
-    "durationMs": 124397,
+    "durationMs": 56958,
     "model": "gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-26T03:24:11.711Z",
-    "fix": "Scale out catalog-svc (2× replicas, raise autoscaler ceiling) · resolved"
+    "recordedAt": "2026-12-29T08:16:22.958Z",
+    "fix": "Roll back C-4892 (config on catalog-svc) · resolved"
   },
   {
     "file": "flash-sale-capacity-201",
     "title": "Flash sale: product pages timing out",
     "rootCause": "catalog-svc · config change",
-    "durationMs": 93738,
+    "durationMs": 32446,
     "model": "gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-26T03:25:45.462Z",
+    "recordedAt": "2026-12-29T08:16:55.515Z",
     "fix": "Roll back C-7394 (config on catalog-svc) · resolved"
   },
   {
     "file": "cert-expiry-200",
     "title": "Stock lookups failing on checkout and product pages",
-    "rootCause": "inventory-svc · config change",
-    "durationMs": 90289,
+    "rootCause": "inventory-svc · infrastructure",
+    "durationMs": 47568,
     "model": "gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-26T03:39:18.067Z",
+    "recordedAt": "2026-12-29T08:17:43.274Z",
     "fix": "Issue a fresh certificate / credential for inventory-svc · resolved"
   },
   {
     "file": "cert-expiry-201",
     "title": "Stock lookups failing on checkout and product pages",
-    "rootCause": "inventory-svc · secret or credential",
-    "durationMs": 134865,
+    "rootCause": "inventory-svc · infrastructure",
+    "durationMs": 36773,
     "model": "gemini/gemini-3.5-flash-lite",
-    "recordedAt": "2026-12-26T03:41:32.962Z",
-    "fix": "Issue a fresh certificate / credential for inventory-svc · resolved"
+    "recordedAt": "2026-12-29T08:18:20.275Z",
+    "fix": "Roll back C-7538 (deploy v4.2.1 on inventory-svc) · no effect"
+  },
+  {
+    "file": "orders-db-disk-full-200",
+    "title": "Checkouts failing with database errors",
+    "rootCause": "orders-db · config change",
+    "durationMs": 86316,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-29T08:25:35.986Z",
+    "fix": "Roll back C-1478 (config on orders-db) · resolved"
+  },
+  {
+    "file": "orders-db-disk-full-201",
+    "title": "Checkouts failing with database errors",
+    "rootCause": "orders-db · config change",
+    "durationMs": 113482,
+    "model": "gemini/gemini-3.5-flash-lite",
+    "recordedAt": "2026-12-29T08:27:29.572Z",
+    "fix": "Roll back C-5288 (config on orders-db) · resolved"
   }
 ]
