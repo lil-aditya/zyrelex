@@ -431,7 +431,7 @@ function Roster({ health, className }: { health: Health | null; className?: stri
       <div className="space-y-2 border-t border-line bg-surface-2/50 px-4 py-3">
         {[
           ["Verifier", "Plain code, no model: resolves every citation and checks that the trigger precedes the first anomaly."],
-          ["Digital twin", "Re-simulates the incident with each proposed fix applied and measures whether the alert metric recovers."],
+          ["Digital twin", "Re-simulates the incident with each proposed fix applied and measures whether the alert metric recovers. If the fix that works acts elsewhere, it overrules the diagnosis."],
           ["Incident memory", "Recalls past incidents with a matching telemetry fingerprint, as hypotheses to test."],
         ].map(([t, d]) => (
           <div key={t} className="flex items-start gap-3">

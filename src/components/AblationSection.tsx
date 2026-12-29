@@ -47,6 +47,7 @@ export function AblationSection({ variants }: { variants: VariantSummary[] }) {
                   <div className="text-[12px] text-ink-3">
                     {v.note}
                     {v.escalated !== undefined ? ` · escalated ${v.escalated}/${v.runs}` : ""}
+                    {v.servedMostly ? ` · ${Math.round(v.servedMostly.share * 100)}% of calls served by ${v.servedMostly.model.replace(/^gemini-/, "")}` : ""}
                   </div>
                 </td>
                 <td className="px-4 py-3">
@@ -106,7 +107,7 @@ export function AblationSection({ variants }: { variants: VariantSummary[] }) {
         </table>
       </div>
       <p className="mt-3 text-[12px] leading-relaxed text-ink-3">
-        Small samples (2 runs per cell) from scenarios written by the author; differences of one run are within noise.{" "}
+        Small samples (2 runs per cell) from scenarios written by the author; differences of one run are within noise. Rows that recorded which model served each call say so: the closed-loop row ran after 3.5 Flash-Lite&rsquo;s free quota was used up, so failover served it from 3.1 Flash-Lite.{" "}
         <a href={`${REPO_URL}/tree/main/eval/ablation`} target="_blank" rel="noreferrer" className="text-ink-2 underline decoration-line-strong underline-offset-2 hover:text-ink">
           Per-run results
         </a>

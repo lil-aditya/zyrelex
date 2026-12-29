@@ -11,6 +11,8 @@ interface EvalRow {
   grade?: { correct: boolean; rootCauseService: boolean; evidenceRecall: number; citationPrecision: number };
   remediation?: { outcome: string };
   escalated?: boolean;
+  /** Calls per model that actually served them (recorded by newer eval runs). */
+  models?: Record<string, number>;
 }
 
 export interface VariantSummary {
@@ -28,6 +30,8 @@ export interface VariantSummary {
   byScenario: Record<string, { correct: number; runs: number }>;
   /** Adaptive only: runs the gate escalated to the full team. */
   escalated?: number;
+  /** The model that served most calls and its share, when every run recorded it. */
+  servedMostly?: { model: string; share: number };
 }
 
 function load(path: string): { rows: EvalRow[]; models?: { smart: string[]; fast: string[] }; memory?: boolean } | null {
@@ -65,7 +69,17 @@ function summarise(key: string, label: string, note: string, rows: EvalRow[]): V
     meanCalls: avg(rows.map((r) => r.llmCalls)),
     byScenario,
     ...(rows.some((r) => r.escalated !== undefined) ? { escalated: rows.filter((r) => r.escalated).length } : {}),
+    ...servedMostly(rows),
   };
+}
+
+function servedMostly(rows: EvalRow[]): Pick<VariantSummary, "servedMostly"> {
+  if (!rows.length || !rows.every((r) => r.models)) return {};
+  const total: Record<string, number> = {};
+  for (const r of rows) for (const [m, n] of Object.entries(r.models!)) total[m] = (total[m] ?? 0) + n;
+  const all = Object.values(total).reduce((a, b) => a + b, 0);
+  const [model, n] = Object.entries(total).sort((a, b) => b[1] - a[1])[0] ?? [];
+  return model && all ? { servedMostly: { model: model.replace(/^gemini\//, ""), share: n / all } } : {};
 }
 
 /**
@@ -79,9 +93,16 @@ export function ablationSummaries(): VariantSummary[] {
   const team = load("eval/ablation/team/results.json");
   const memory = load("eval/ablation/memory/results.json");
   const adaptive = load("eval/ablation/adaptive/results.json");
+  const closed = load("eval/ablation/closed-loop/results.json");
   if (single?.rows.length) out.push(summarise("single", "Single agent", "one agent, all tools, no skeptic", single.rows));
   if (team?.rows.length) out.push(summarise("team", "Agent team", "commander, 4 specialists, skeptic, scribe, responder", team.rows));
   if (memory?.rows.length) out.push(summarise("memory", "Team + memory", "the same team, with incident memory on", memory.rows));
-  if (adaptive?.rows.length) out.push(summarise("adaptive", "Adaptive (shipped)", "first responder; full team only when code checks fail", adaptive.rows));
+  if (adaptive?.rows.length)
+    out.push(
+      closed?.rows.length
+        ? summarise("adaptive", "Adaptive, open loop", "first responder; full team only when code checks fail", adaptive.rows)
+        : summarise("adaptive", "Adaptive (shipped)", "first responder; full team only when code checks fail", adaptive.rows),
+    );
+  if (closed?.rows.length) out.push(summarise("closed-loop", "Adaptive + closed loop (shipped)", "plus twin search and the fix-coherence gate", closed.rows));
   return out;
 }
