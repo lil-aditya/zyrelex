@@ -13,7 +13,7 @@ import type { ServiceHealth } from "../tools/telemetry-tools";
  */
 
 export type Phase = "triage" | "investigate" | "synthesize" | "challenge" | "report";
-export type AgentRole = "commander" | "logs" | "metrics" | "traces" | "changes" | "skeptic" | "scribe" | "responder";
+export type AgentRole = "investigator" | "commander" | "logs" | "metrics" | "traces" | "changes" | "skeptic" | "scribe" | "responder";
 export type RunMode = "standard" | "lean";
 
 export interface AlertView {
@@ -99,6 +99,7 @@ type Body =
   | { type: "hypotheses"; round: number; source: "triage" | "synthesis"; board: HypothesisBoard }
   | { type: "verdict"; round: number; hypothesisId: string; verdict: SkepticVerdict }
   | { type: "guardrail.injection"; agentId: string; tool: string; hits: InjectionHit[] }
+  | { type: "escalation"; escalate: boolean; reasons: string[] }
   | { type: "memory.recalled"; searched: number; matches: MemoryMatch[] }
   | { type: "memory.stored"; caseId: string; total: number }
   | ({ type: "remediation" } & RemediationView)

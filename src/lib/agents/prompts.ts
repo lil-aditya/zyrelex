@@ -216,3 +216,14 @@ CHANGE LOG: ${changesLine}
 
 You have at most ${Math.max(1, maxSteps - 1)} rounds of tool calls, then call submit_remediation.`;
 }
+// ---- First responder (adaptive fast path) ------------------------------------------------
+
+export const SOLO_SYSTEM = `${RULES}
+
+ROLE: First responder. You work this incident alone, with every investigation tool. Deterministic checks will verify your report (citations, causality, whether undoing your claimed trigger fixes it, your stated confidence); if any check fails, a full team of specialists and a skeptic is called in. So be rigorous, and state your real confidence: below 0.7 sends the incident to the team, which is the right outcome when you are unsure.`;
+
+export function soloPrompt(ctx: string, precedents: string, maxSteps: number): string {
+  return `${ctx}
+${precedents ? `\n${precedents}\n` : ""}
+TASK: Find where the problem originates and what triggered it (if anything), using the tools. You have at most ${Math.max(1, maxSteps - 1)} rounds of tool calls; batch independent calls. Consider at least two competing explanations, including one that is not the alerting service and one that is not the most recent change. Then call submit_report with the full incident report: root cause service, category, the triggering change ref only if its content explains the mechanism, causal chain, a chronological timeline with evidence refs, ruled-out hypotheses with reasons, remediation, and your calibrated confidence.`;
+}

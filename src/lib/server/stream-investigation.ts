@@ -1,6 +1,6 @@
 import { buildLLMClient } from "../llm/config";
 import type { RunEvent, RunMode, RunSource } from "../orchestrator/events";
-import { runInvestigation, type RunCheckpoint } from "../orchestrator/run";
+import { runInvestigation, type RunCheckpoint, type Strategy } from "../orchestrator/run";
 import type { TelemetryBundle } from "../sim/types";
 import { serverMemory } from "./memory";
 import { getRunStore } from "./run-store";
@@ -28,6 +28,7 @@ export interface StreamArgs {
   source: RunSource;
   mode: RunMode;
   memoryOn: boolean;
+  strategy?: Strategy;
   apiKey?: string;
   signal: AbortSignal;
   resumeFrom?: RunCheckpoint;
@@ -63,6 +64,7 @@ export function streamInvestigation(args: StreamArgs): Response {
           maxDurationMs: runBudgetMs(Boolean(slice)),
           makeLLM: (hooks, deadline) => buildLLMClient({ byokKey: args.apiKey }, { hooks, deadline }),
           ...(args.memoryOn ? { memory: serverMemory() } : {}),
+          ...(args.strategy ? { strategy: args.strategy } : {}),
           ...(slice ? { slice } : {}),
           ...(args.resumeFrom ? { resumeFrom: args.resumeFrom } : {}),
           onCheckpoint: (cp) => {

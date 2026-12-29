@@ -76,6 +76,7 @@ export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenario
   const [apiKey, setApiKey] = useState("");
   const [mode, setMode] = useState<RunMode>("standard");
   const [memoryOn, setMemoryOn] = useState(true);
+  const [strategy, setStrategy] = useState<"adaptive" | "team">("adaptive");
   const [slices, setSlices] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const replayTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -86,6 +87,7 @@ export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenario
       setApiKey(sessionStorage.getItem("warroom.apiKey") ?? "");
       setMode(localStorage.getItem("warroom.mode") === "lean" ? "lean" : "standard");
       setMemoryOn(localStorage.getItem("warroom.memory") !== "off");
+      setStrategy(localStorage.getItem("warroom.strategy") === "team" ? "team" : "adaptive");
     });
     fetch("/api/health").then((r) => r.json()).then(setHealth).catch(() => undefined);
     fetch("/api/runs").then((r) => r.json()).then((j) => setRecent(j.runs ?? [])).catch(() => undefined);
@@ -158,7 +160,7 @@ export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenario
     setSlices(0);
     try {
       await streamRun(
-        { ...body, mode, memory: memoryOn, ...(apiKey ? { apiKey } : {}) },
+        { ...body, mode, memory: memoryOn, strategy, ...(apiKey ? { apiKey } : {}) },
         (event) => {
           received = true;
           dispatch({ type: "event", event });
@@ -244,9 +246,9 @@ export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenario
                 that shows its work.
               </h1>
               <p className="mt-7 max-w-[35rem] text-[16.5px] leading-[1.65] text-ink-2">
-                When an alert fires, WarRoom pages eight AI agents. They split the logs, metrics, traces and change history between them, argue over the cause, write the postmortem and
-                try candidate fixes in a digital twin of the incident. Ordinary code then checks every citation, confirms the cause came before the effect, and measures whether each fix
-                actually worked.
+                When an alert fires, a first-responder agent investigates. Ordinary code checks its report: every citation, whether the cause came before the effect, whether undoing it
+                fixes it. If anything fails, a team of seven more agents takes over, with specialists, a skeptic and a second round. Then candidate fixes are tested in a digital twin of the
+                incident before a human signs off.
               </p>
               <div className="mt-9 flex flex-wrap items-center gap-3">
                 <a href="#incidents" className={btn("primary")}>
@@ -369,12 +371,15 @@ export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenario
           apiKey={apiKey}
           mode={mode}
           memoryOn={memoryOn}
+          strategy={strategy}
           health={health}
           onClose={() => setSettingsOpen(false)}
-          onSave={(k, m, mem) => {
+          onSave={(k, m, mem, strat) => {
             setApiKey(k);
             setMode(m);
             setMemoryOn(mem);
+            setStrategy(strat);
+            localStorage.setItem("warroom.strategy", strat);
             if (k) sessionStorage.setItem("warroom.apiKey", k);
             else sessionStorage.removeItem("warroom.apiKey");
             localStorage.setItem("warroom.mode", m);
@@ -630,6 +635,7 @@ function SettingsDialog({
   apiKey,
   mode,
   memoryOn,
+  strategy,
   health,
   onClose,
   onSave,
@@ -637,13 +643,15 @@ function SettingsDialog({
   apiKey: string;
   mode: RunMode;
   memoryOn: boolean;
+  strategy: "adaptive" | "team";
   health: Health | null;
   onClose: () => void;
-  onSave: (k: string, m: RunMode, memory: boolean) => void;
+  onSave: (k: string, m: RunMode, memory: boolean, strategy: "adaptive" | "team") => void;
 }) {
   const [k, setK] = useState(apiKey);
   const [m, setM] = useState<RunMode>(mode);
   const [mem, setMem] = useState(memoryOn);
+  const [strat, setStrat] = useState(strategy);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -672,6 +680,17 @@ function SettingsDialog({
             </p>
             <input id="apikey" type="password" value={k} onChange={(e) => setK(e.target.value.trim())} placeholder="AIza…" className={cx(FIELD, "mt-2.5 font-mono")} autoComplete="off" />
           </div>
+          <fieldset>
+            <legend className="text-[13px] font-medium text-ink">Strategy</legend>
+            <div className="mt-2.5 grid grid-cols-2 gap-2">
+              {(["adaptive", "team"] as const).map((x) => (
+                <button key={x} onClick={() => setStrat(x)} aria-pressed={strat === x} className={cx("rounded-[5px] border p-3 text-left transition-colors", strat === x ? "border-ink bg-surface-1 shadow-[inset_0_0_0_1px_var(--text-primary)]" : "border-line-strong hover:bg-surface-2")}>
+                  <div className="text-[13px] font-medium text-ink">{x === "adaptive" ? "Adaptive (recommended)" : "Full team always"}</div>
+                  <div className="mt-0.5 text-[12px] leading-snug text-ink-2">{x === "adaptive" ? "One investigator first; the team joins only if code finds a problem" : "Commander, four specialists and the skeptic on every incident"}</div>
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <fieldset>
             <legend className="text-[13px] font-medium text-ink">Investigation depth</legend>
             <div className="mt-2.5 grid grid-cols-2 gap-2">
@@ -707,7 +726,7 @@ function SettingsDialog({
           <button onClick={onClose} className={btn("ghost")}>
             Cancel
           </button>
-          <button onClick={() => onSave(k, m, mem)} className={btn("primary")}>
+          <button onClick={() => onSave(k, m, mem, strat)} className={btn("primary")}>
             Save
           </button>
         </div>

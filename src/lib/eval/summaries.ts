@@ -10,6 +10,7 @@ interface EvalRow {
   llmCalls: number;
   grade?: { correct: boolean; rootCauseService: boolean; evidenceRecall: number; citationPrecision: number };
   remediation?: { outcome: string };
+  escalated?: boolean;
 }
 
 export interface VariantSummary {
@@ -25,6 +26,8 @@ export interface VariantSummary {
   medianS: number;
   meanCalls: number;
   byScenario: Record<string, { correct: number; runs: number }>;
+  /** Adaptive only: runs the gate escalated to the full team. */
+  escalated?: number;
 }
 
 function load(path: string): { rows: EvalRow[]; models?: { smart: string[]; fast: string[] }; memory?: boolean } | null {
@@ -61,6 +64,7 @@ function summarise(key: string, label: string, note: string, rows: EvalRow[]): V
     medianS: durations.length ? Math.round(durations[Math.floor(durations.length / 2)] / 1000) : 0,
     meanCalls: avg(rows.map((r) => r.llmCalls)),
     byScenario,
+    ...(rows.some((r) => r.escalated !== undefined) ? { escalated: rows.filter((r) => r.escalated).length } : {}),
   };
 }
 
@@ -74,8 +78,10 @@ export function ablationSummaries(): VariantSummary[] {
   const single = load("eval/ablation/single/results.json");
   const team = load("eval/ablation/team/results.json");
   const memory = load("eval/ablation/memory/results.json");
+  const adaptive = load("eval/ablation/adaptive/results.json");
   if (single?.rows.length) out.push(summarise("single", "Single agent", "one agent, all tools, no skeptic", single.rows));
   if (team?.rows.length) out.push(summarise("team", "Agent team", "commander, 4 specialists, skeptic, scribe, responder", team.rows));
   if (memory?.rows.length) out.push(summarise("memory", "Team + memory", "the same team, with incident memory on", memory.rows));
+  if (adaptive?.rows.length) out.push(summarise("adaptive", "Adaptive (shipped)", "first responder; full team only when code checks fail", adaptive.rows));
   return out;
 }

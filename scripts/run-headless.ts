@@ -6,7 +6,7 @@ import { runInvestigation } from "../src/lib/orchestrator/run";
 import { runScenario } from "../src/lib/sim/scenarios";
 
 /** Run one scenario investigation outside the web server (used by eval + record). */
-export type Variant = "team" | "single";
+export type Variant = "team" | "single" | "adaptive";
 
 export async function runHeadless(scenarioId: string, seed: number, mode: RunMode, log = false, memory?: MemoryPort, variant: Variant = "team") {
   const { bundle, truth } = runScenario(scenarioId, seed);
@@ -19,10 +19,12 @@ export async function runHeadless(scenarioId: string, seed: number, mode: RunMod
     mode,
     makeLLM: (hooks, deadline) => buildLLMClient({}, { hooks, deadline }),
     memory,
+    strategy: variant === "adaptive" ? "adaptive" : "team",
     emit: (e) => {
       events.push(e);
       if (!log) return;
       if (e.type === "memory.recalled") console.log(`  ⌕ memory: ${e.matches.length} precedent(s) of ${e.searched}${e.matches.length ? ` (best ${e.matches[0].score} ${e.matches[0].id})` : ""}`);
+      if (e.type === "escalation") console.log(`  ⇪ ${e.escalate ? `escalated to the team: ${e.reasons.join("; ")}` : "fast path: checks passed, no escalation"}`);
       if (e.type === "agent.started") console.log(`  ▶ ${e.agentId}: ${e.objective.slice(0, 90)}`);
       if (e.type === "tool.result") console.log(`    · ${e.agentId} ${e.tool}${e.cached ? " (cached)" : ""}: ${e.summary.slice(0, 110)}`);
       if (e.type === "agent.finished") console.log(`  ${e.status === "done" ? "✓" : "✗"} ${e.agentId}: ${(e.error ?? e.summary).slice(0, 140)}`);

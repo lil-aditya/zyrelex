@@ -44,7 +44,10 @@ export function AblationSection({ variants }: { variants: VariantSummary[] }) {
               <tr key={v.key}>
                 <td className="px-4 py-3">
                   <div className="font-medium text-ink">{v.label}</div>
-                  <div className="text-[12px] text-ink-3">{v.note}</div>
+                  <div className="text-[12px] text-ink-3">
+                    {v.note}
+                    {v.escalated !== undefined ? ` · escalated ${v.escalated}/${v.runs}` : ""}
+                  </div>
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-2.5">

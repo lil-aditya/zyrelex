@@ -5,6 +5,7 @@ import type { AgentRole } from "@/lib/orchestrator/events";
 
 /** Role identity colours: the reference categorical palette, light steps. Always paired with a text label. */
 export const ROLE_META: Record<AgentRole, { label: string; color: string; blurb: string; tier: "smart" | "fast" }> = {
+  investigator: { label: "Investigator", color: "#1a1916", blurb: "Works the incident alone first; the team joins only if checks fail", tier: "smart" },
   commander: { label: "Commander", color: "#6a4ce2", blurb: "Triages the page, ranks hypotheses, dispatches work", tier: "smart" },
   logs: { label: "Logs analyst", color: "#257de0", blurb: "Error signatures, first occurrences, rates", tier: "fast" },
   metrics: { label: "Metrics analyst", color: "#00b894", blurb: "Orders anomalies by onset, spots saturation", tier: "fast" },

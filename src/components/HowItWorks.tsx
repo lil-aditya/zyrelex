@@ -2,12 +2,14 @@ import type { AgentRole } from "@/lib/orchestrator/events";
 import { ROLE_META, RoleMark, cx, label } from "./ui";
 
 const STAGES: Array<{ title: string; who: AgentRole[] | "code"; text: string }> = [
-  { title: "Triage", who: ["commander"], text: "Reads the alert, a health snapshot and any similar past incidents, writes competing hypotheses and gives each specialist a concrete objective." },
-  { title: "Investigate", who: ["logs", "metrics", "traces", "changes"], text: "Four specialists run in parallel, each a tool-calling loop with its own scoped tools and step budget. Identical tool calls are answered once from a shared cache." },
+  { title: "First responder", who: ["investigator"], text: "One agent works the incident with all seven tools and writes the report. Similar past incidents are offered as hypotheses." },
+  { title: "Escalation gate", who: "code", text: "Citations resolve, claims are grounded, the trigger precedes the first anomaly, undoing it fixes it in the twin, confidence ≥ 70%, no injection seen. Pass: straight to remediation." },
+  { title: "Triage", who: ["commander"], text: "On escalation: the first responder's answer becomes one hypothesis among several, and each specialist gets a concrete objective." },
+  { title: "Investigate", who: ["logs", "metrics", "traces", "changes"], text: "Four specialists in parallel, each a tool-calling loop with scoped tools and a step budget. Identical tool calls are answered once from a shared cache." },
   { title: "Synthesize", who: ["commander"], text: "Findings, with their citations already checked, are ranked into a hypothesis board with confidence." },
-  { title: "Challenge", who: ["skeptic"], text: "Tests the leading theory: did the change come first, does the diff explain the mechanism, is there a better alternative. Objections reopen the investigation, at most twice." },
-  { title: "Report & fix", who: ["scribe", "responder"], text: "In parallel: the Scribe writes the postmortem while the Responder proposes fixes and tries each one in a digital twin of the incident." },
-  { title: "Verify", who: "code", text: "Code resolves every citation, checks the trigger precedes the first anomaly, re-measures every fix in the twin and applies policy rules for sign-off." },
+  { title: "Challenge", who: ["skeptic"], text: "Tests the leading theory: did the change come first, does the diff explain the mechanism, is there a better alternative. Objections reopen the investigation." },
+  { title: "Report & fix", who: ["scribe", "responder"], text: "In parallel: the postmortem is written while the Responder proposes fixes and tries each one in a digital twin of the incident." },
+  { title: "Verify", who: "code", text: "Code re-checks citations and causality, re-measures every fix in the twin and applies policy rules for sign-off. A human approves." },
 ];
 
 const GUARDRAILS = [
@@ -31,12 +33,12 @@ export function HowItWorks() {
       <div className="grid gap-4 lg:grid-cols-12">
         <h2 className="font-serif text-[32px] font-[420] leading-[1.1] tracking-[-0.015em] text-ink lg:col-span-5">How an investigation runs</h2>
         <p className="max-w-[58ch] text-[14.5px] leading-relaxed text-ink-2 lg:col-span-7 lg:pt-1.5">
-          An explicit state machine rather than a chat loop: eight agents, eight tools (seven read-only queries over the telemetry and one dry-run in the twin), and fixed budgets. Every step
+          An explicit state machine rather than a chat loop, and adaptive: a single first responder handles what it can prove, and the full team of eight is called in by code, not by the model&rsquo;s own judgement, when the proof fails. Eight tools (seven read-only queries over the telemetry, one dry run in the twin) and fixed budgets. Every step
           streams to the browser as a typed event, so a run can be watched live, stored and replayed exactly, and the whole run state can be checkpointed between steps.
         </p>
       </div>
 
-      <ol className="mt-10 grid gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-2 lg:grid-cols-6">
+      <ol className="mt-10 grid gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
         {STAGES.map((s, i) => (
           <li key={s.title} className={cx("flex flex-col bg-surface-1 p-4", s.who === "code" && "bg-surface-2/70")}>
             <div className="flex items-center justify-between">

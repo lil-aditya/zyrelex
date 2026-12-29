@@ -51,6 +51,7 @@ interface Row {
   tokens: number;
   retries: number;
   precedents?: number;
+  escalated?: boolean;
   reported?: { service: string; category: string; change?: string; confidence: number };
   grade?: Grade;
   remediation?: { recommended: string; outcome: string; policy: string; best: string; bestOutcome: string; twinChecked: number };
@@ -87,6 +88,10 @@ async function main() {
         tokens: (stats?.inputTokens ?? 0) + (stats?.outputTokens ?? 0),
         retries: stats?.retries ?? 0,
         ...(recalled?.type === "memory.recalled" ? { precedents: recalled.matches.length } : {}),
+        ...((() => {
+          const esc = events.find((e) => e.type === "escalation");
+          return esc?.type === "escalation" ? { escalated: esc.escalate } : {};
+        })()),
       };
       if (rem?.type === "remediation") {
         const r = rem.results[rem.recommended];
@@ -133,6 +138,7 @@ function writeResults(rows: Row[], print: boolean) {
     medianDurationS: Math.round([...rows.map((r) => r.durationMs)].sort((a, b) => a - b)[Math.floor(rows.length / 2)] / 1000),
     meanLlmCalls: avg(rows.map((r) => r.llmCalls)).toFixed(1),
     meanCacheHits: avg(rows.map((r) => r.cacheHits)).toFixed(1),
+    ...(rows.some((r) => r.escalated !== undefined) ? { escalatedToTeam: `${rows.filter((r) => r.escalated).length}/${rows.length}` } : {}),
   };
 
   mkdirSync(out, { recursive: true });
@@ -141,7 +147,7 @@ function writeResults(rows: Row[], print: boolean) {
   const md = [
     `# WarRoom eval results`,
     ``,
-    `Generated ${new Date().toISOString()} · ${variant === "single" ? "**single-agent baseline**" : "agent team"} · mode \`${mode}\` · memory ${useMemory ? "on" : "off"} · ${rows.length} runs · models: smart \`${models.smart[0]}\`, fast \`${models.fast[0]}\``,
+    `Generated ${new Date().toISOString()} · ${variant === "single" ? "**single-agent baseline**" : variant === "adaptive" ? "**adaptive** (first responder, team on failed checks)" : "agent team"} · mode \`${mode}\` · memory ${useMemory ? "on" : "off"} · ${rows.length} runs · models: smart \`${models.smart[0]}\`, fast \`${models.fast[0]}\``,
     ``,
     `| Metric | Value |`,
     `| --- | --- |`,

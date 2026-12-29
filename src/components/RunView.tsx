@@ -7,6 +7,7 @@ import type { Phase, RunEvent } from "@/lib/orchestrator/events";
 import type { EvidenceItem } from "@/lib/telemetry/store";
 import { AgentCard } from "./AgentPanel";
 import { AskPanel } from "./AskPanel";
+import { EscalationBanner } from "./EscalationBanner";
 import { EvidenceDrawer } from "./EvidenceDrawer";
 import { GuardrailBanner } from "./GuardrailBanner";
 import { HypothesisBoardView } from "./HypothesisBoard";
@@ -158,6 +159,7 @@ export function RunView({
 
       <MemoryPanel memory={state.memory} />
       <GuardrailBanner hits={state.injections ?? []} onRef={onRef} />
+      <EscalationBanner escalation={state.escalation} />
 
       {/* Phases */}
       <ol className="mt-6 grid grid-cols-5 gap-3" aria-label="Investigation phases">

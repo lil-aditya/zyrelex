@@ -18,6 +18,7 @@ const Body = z
     rawLogs: z.object({ text: z.string().min(1).max(2_000_000), alertTitle: z.string().min(3).max(300), alertService: z.string().max(80).optional() }).optional(),
     mode: z.enum(["standard", "lean"]).default("standard"),
     memory: z.boolean().default(true),
+    strategy: z.enum(["adaptive", "team"]).default("adaptive"),
     apiKey: z.string().min(20).max(200).optional(),
   })
   .refine((b) => Boolean(b.scenarioId) || b.upload !== undefined || Boolean(b.rawLogs), { message: "Provide scenarioId, upload or rawLogs" });
@@ -80,6 +81,7 @@ export async function POST(req: Request) {
     source,
     mode: parsed.mode,
     memoryOn: parsed.memory,
+    strategy: parsed.strategy,
     ...(parsed.apiKey ? { apiKey: parsed.apiKey } : {}),
     signal: req.signal,
   });

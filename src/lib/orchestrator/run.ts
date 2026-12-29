@@ -3,6 +3,8 @@ import { Budget, runAgentResumable, type AgentContext, type AgentOptions, type A
 import {
   COMMANDER_SYSTEM,
   contextBlock,
+  SOLO_SYSTEM,
+  soloPrompt,
   followUpPrompt,
   RESPONDER_SYSTEM,
   responderPrompt,
@@ -38,7 +40,7 @@ import { TelemetryStore } from "../telemetry/store";
 import { dryRunRemediation } from "../tools/remediation-tools";
 import { ALL_TOOLS, getChange, getTrace, healthSnapshot, listChanges, queryMetric, scanAnomalies, searchLogs, searchTraces } from "../tools/telemetry-tools";
 import type { ToolDef, ToolOutput } from "../tools/types";
-import { emptyStats, type AgentRole, type RemediationView, type RunEvent, type RunEventBody, type RunMode, type RunSource, type RunStats } from "./events";
+import { emptyStats, type AgentRole, type RemediationView, type RunEvent, type RunEventBody, type RunMode, type RunSource, type RunStats, type Verification } from "./events";
 import { reportToMarkdown } from "./markdown";
 import { annotateFindings, evidenceIndex, symptomOnset, verifyReport } from "./verify";
 
@@ -50,8 +52,8 @@ const TOOLSETS: Record<SpecialistRole, ToolDef[]> = {
 };
 
 const MODE = {
-  standard: { specialistSteps: 4, skepticSteps: 4, responderSteps: 3, rounds: 2, maxAssignments: 4, maxLlmCalls: 50, maxToolCalls: 80 },
-  lean: { specialistSteps: 3, skepticSteps: 3, responderSteps: 2, rounds: 1, maxAssignments: 3, maxLlmCalls: 30, maxToolCalls: 44 },
+  standard: { soloSteps: 10, specialistSteps: 4, skepticSteps: 4, responderSteps: 3, rounds: 2, maxAssignments: 4, maxLlmCalls: 60, maxToolCalls: 100 },
+  lean: { soloSteps: 8, specialistSteps: 3, skepticSteps: 3, responderSteps: 2, rounds: 1, maxAssignments: 3, maxLlmCalls: 38, maxToolCalls: 60 },
 } as const;
 
 interface SpecialistResult {
@@ -62,7 +64,14 @@ interface SpecialistResult {
 }
 
 type Assignment = { agent: SpecialistRole; objective: string; focus: string[] };
-type Step = "triage" | "investigate" | "synthesize" | "challenge" | "followup" | "finalize";
+type Step = "solo" | "triage" | "investigate" | "synthesize" | "challenge" | "followup" | "finalize";
+
+/**
+ * adaptive: one investigator works the incident first; deterministic checks on
+ *           its report decide whether the full team is called in.
+ * team:     always run the full team.
+ */
+export type Strategy = "adaptive" | "team";
 
 /**
  * Everything the investigation has done so far, as plain JSON. Between time
@@ -94,6 +103,11 @@ export interface RunCheckpoint {
   /** Agents that started but have not finished; snapshot is absent until they first yield. */
   agents: Record<string, { snapshot?: AgentSnapshot }>;
   finalize: { report?: IncidentReport; reportDegraded?: boolean; remediation?: RemediationView };
+  strategy: Strategy;
+  /** Prompt-injection hits seen so far (an escalation signal). */
+  injections: number;
+  /** Set when the fast path escalated: what the first responder concluded and why it was not enough. */
+  handoff?: string;
 }
 
 export interface SliceOptions {
@@ -117,6 +131,8 @@ export interface RunInput {
   memory?: MemoryPort;
   /** Run in time slices; the run returns "suspended" with a checkpoint when a slice ends. */
   slice?: SliceOptions;
+  /** adaptive or team (always the full team). Defaults to team. */
+  strategy?: Strategy;
   /** Continue a suspended run. */
   resumeFrom?: RunCheckpoint;
   onCheckpoint?: (cp: RunCheckpoint) => void;
@@ -157,7 +173,9 @@ export async function runInvestigation(input: RunInput): Promise<RunOutcome> {
         budget: { llmCalls: 0, toolCalls: 0 },
         precedents: [],
         searched: 0,
-        step: "triage",
+        step: input.strategy === "adaptive" ? "solo" : "triage",
+        strategy: input.strategy ?? "team",
+        injections: 0,
         announced: "",
         round: 1,
         results: [],
@@ -165,7 +183,10 @@ export async function runInvestigation(input: RunInput): Promise<RunOutcome> {
         finalize: {},
       };
   const stats = cp.stats;
-  const emit = (body: RunEventBody) => input.emit({ ...body, seq: cp.seq++, at: Date.now() } as RunEvent);
+  const emit = (body: RunEventBody) => {
+    if (body.type === "guardrail.injection") cp.injections += body.hits.length;
+    input.emit({ ...body, seq: cp.seq++, at: Date.now() } as RunEvent);
+  };
   const budget = new Budget(cfg.maxLlmCalls, cfg.maxToolCalls, cp.deadline);
   budget.llmCalls = cp.budget.llmCalls;
   budget.toolCalls = cp.budget.toolCalls;
@@ -315,13 +336,40 @@ export async function runInvestigation(input: RunInput): Promise<RunOutcome> {
 
     for (;;) {
       switch (cp.step) {
+        // ---- 0b. Fast path: one investigator, then a deterministic escalation gate ----
+        case "solo": {
+          phase("solo", { type: "phase", phase: "investigate", round: 1, label: "Fast path: one investigator works the incident; the team joins only if the checks fail" });
+          const r = await agent<IncidentReport>("investigator", "investigator", "Investigate alone and write the incident report; the full team is called in if the checks fail", 1, {
+            model: "smart",
+            system: SOLO_SYSTEM,
+            prompt: soloPrompt(ctxText, precedentText(), cfg.soloSteps),
+            tools: ALL_TOOLS,
+            final: { name: "submit_report", description: "Submit the incident report.", schema: IncidentReport },
+            maxSteps: cfg.soloSteps,
+          });
+          const reasons = r.output ? escalationReasons(r.output, verifyReport(store, r.output), cp.injections) : [`the investigator could not finish: ${r.error}`];
+          if (r.output) emit({ type: "agent.finished", agentId: "investigator", role: "investigator", status: "done", summary: r.output.summary, output: r.output });
+          else emit({ type: "agent.finished", agentId: "investigator", role: "investigator", status: "failed", summary: "Investigation failed — escalating to the full team.", error: r.error });
+          emit({ type: "escalation", escalate: reasons.length > 0, reasons });
+          if (r.output && !reasons.length) {
+            cp.board = boardFromReport(r.output);
+            emit({ type: "hypotheses", round: 1, source: "synthesis", board: cp.board });
+            cp.finalize.report = r.output;
+            cp.step = "finalize";
+          } else {
+            cp.handoff = handoffBlock(r.output, reasons);
+            cp.step = "triage";
+          }
+          break;
+        }
+
         // ---- 1. Triage ------------------------------------------------------------
         case "triage": {
           phase("triage", { type: "phase", phase: "triage", round: 1, label: "Commander triages the alert" });
           const r = await agent<TriagePlan>("commander", "commander", "Triage the alert, form hypotheses, dispatch specialists", 1, {
             model: "smart",
             system: COMMANDER_SYSTEM,
-            prompt: triagePrompt(ctxText, cfg.maxAssignments, precedentText()),
+            prompt: triagePrompt(ctxText, cfg.maxAssignments, [precedentText(), cp.handoff ?? ""].filter(Boolean).join("\n\n")),
             tools: [],
             final: { name: "submit_triage", description: "Submit the triage plan: situation, hypotheses and specialist assignments.", schema: TriagePlan },
             maxSteps: 1,
@@ -676,4 +724,60 @@ function fallbackReport(store: TelemetryStore, board: HypothesisBoard, verdict: 
       follow_up: board.open_questions.length ? board.open_questions : ["Complete a human-reviewed postmortem"],
     },
   };
+}
+
+/**
+ * The deterministic escalation gate for the fast path: any of these sends the
+ * incident to the full team (specialists, skeptic, second round).
+ */
+export function escalationReasons(report: IncidentReport, v: Verification, injections: number): string[] {
+  const reasons: string[] = [];
+  if (v.invalidRefs.length) reasons.push(`${v.invalidRefs.length} citation${v.invalidRefs.length === 1 ? "" : "s"} not found in the telemetry (${v.invalidRefs.slice(0, 3).join(", ")})`);
+  if (v.causality.status === "violation") reasons.push("the claimed trigger comes after the first anomaly");
+  if (v.counterfactual?.status === "inconsistent") reasons.push("undoing the claimed trigger doesn't change the outcome in the twin");
+  if (v.groundedness < 0.8) reasons.push(`only ${Math.round(v.groundedness * 100)}% of the report's claims are backed by valid evidence`);
+  if (!v.rootCauseServiceKnown) reasons.push(`the root cause names a service that isn't in the system (${report.root_cause.service})`);
+  if (report.confidence < 0.7) reasons.push(`the investigator's own confidence is only ${Math.round(report.confidence * 100)}%`);
+  if (injections > 0) reasons.push("the telemetry contains text that tried to instruct the agents (possible attack), so a skeptic should review");
+  return reasons;
+}
+
+/** A hypothesis board built from the fast-path report, so the UI and the responder see the same structure. */
+function boardFromReport(r: IncidentReport): HypothesisBoard {
+  const refs = [...new Set([...(r.root_cause.causal_change ? [r.root_cause.causal_change] : []), ...r.evidence.map((e) => e.ref), ...r.timeline.flatMap((t) => t.evidence)])].map(TelemetryStore.normalizeRef);
+  return {
+    assessment: r.summary,
+    hypotheses: [
+      {
+        id: "H1",
+        statement: r.root_cause.description,
+        root_cause_service: r.root_cause.service,
+        category: r.root_cause.category,
+        ...(r.root_cause.causal_change ? { causal_change: TelemetryStore.normalizeRef(r.root_cause.causal_change) } : {}),
+        confidence: r.confidence,
+        status: "leading",
+        supporting_evidence: refs.slice(0, 8),
+        contradicting_evidence: [],
+      },
+      ...r.ruled_out.slice(0, 3).map((x, i) => ({
+        id: `H${i + 2}`,
+        statement: `${x.hypothesis} (${x.reason})`,
+        root_cause_service: r.root_cause.service,
+        category: "unknown" as const,
+        confidence: 0,
+        status: "refuted" as const,
+        supporting_evidence: [],
+        contradicting_evidence: [],
+      })),
+    ],
+    leading_id: "H1",
+    open_questions: [],
+  };
+}
+
+function handoffBlock(r: IncidentReport | undefined, reasons: string[]): string {
+  return `FIRST RESPONDER (a single investigator worked this incident first and was escalated to the team)
+${r ? `Its conclusion: ${r.root_cause.service} (${r.root_cause.category.replace(/_/g, " ")})${r.root_cause.causal_change ? `, trigger ${r.root_cause.causal_change}` : ", no trigger"}. ${r.summary}` : "It did not produce a report."}
+Escalated because: ${reasons.join("; ")}.
+Treat its conclusion as one hypothesis to test, not as settled; make sure at least one competing hypothesis is investigated.`;
 }

@@ -62,6 +62,8 @@ export interface RunState {
   report?: { report: IncidentReport; markdown: string; verification: Verification; evidence: Record<string, EvidenceItem>; degraded: boolean };
   remediation?: RemediationView;
   memory?: { searched: number; matches: MemoryMatch[]; storedAs?: string };
+  /** Adaptive fast path: whether the first responder's report passed the checks. */
+  escalation?: { escalate: boolean; reasons: string[] };
   /** Telemetry text withheld from the agents as possible prompt injection (deduplicated by ref). */
   injections: Array<InjectionHit & { agentId: string; tool: string }>;
   stats: RunStats;
@@ -159,6 +161,8 @@ export function reduceRun(state: RunState, e: RunEvent): RunState {
       const fresh = e.hits.filter((h) => !seen.has(h.ref ?? h.excerpt) && (seen.add(h.ref ?? h.excerpt), true)).map((h) => ({ ...h, agentId: e.agentId, tool: e.tool }));
       return fresh.length ? { ...s, injections: [...s.injections, ...fresh] } : s;
     }
+    case "escalation":
+      return { ...s, escalation: { escalate: e.escalate, reasons: e.reasons } };
     case "memory.recalled":
       return { ...s, memory: { searched: e.searched, matches: e.matches } };
     case "memory.stored":
