@@ -52,6 +52,10 @@ interface Row {
   retries: number;
   precedents?: number;
   escalated?: boolean;
+  /** Tool outputs in which the prompt-injection guardrail quarantined text. */
+  injections?: number;
+  /** Model calls per model that actually served them (after any failover). */
+  models?: Record<string, number>;
   reported?: { service: string; category: string; change?: string; confidence: number };
   grade?: Grade;
   remediation?: { recommended: string; outcome: string; policy: string; best: string; bestOutcome: string; twinChecked: number };
@@ -92,6 +96,8 @@ async function main() {
           const esc = events.find((e) => e.type === "escalation");
           return esc?.type === "escalation" ? { escalated: esc.escalate } : {};
         })()),
+        injections: events.filter((e) => e.type === "guardrail.injection").length,
+        ...(stats?.models ? { models: { ...stats.models } } : {}),
       };
       if (rem?.type === "remediation") {
         const r = rem.results[rem.recommended];
@@ -122,6 +128,16 @@ async function main() {
   writeResults(rows, true);
 }
 
+/** "model: n calls" across all runs, most used first; failover means this can differ from the configured models. */
+function servedBy(rows: Row[]): string {
+  const total: Record<string, number> = {};
+  for (const r of rows) for (const [m, n] of Object.entries(r.models ?? {})) total[m] = (total[m] ?? 0) + n;
+  return Object.entries(total)
+    .sort((a, b) => b[1] - a[1])
+    .map(([m, n]) => `${m.replace(/^gemini\//, "")}: ${n}`)
+    .join(", ");
+}
+
 /** Written after every run, so an interrupted eval keeps its progress (resume with --resume). */
 function writeResults(rows: Row[], print: boolean) {
   const graded = rows.filter((r) => r.grade);
@@ -139,6 +155,7 @@ function writeResults(rows: Row[], print: boolean) {
     meanLlmCalls: avg(rows.map((r) => r.llmCalls)).toFixed(1),
     meanCacheHits: avg(rows.map((r) => r.cacheHits)).toFixed(1),
     ...(rows.some((r) => r.escalated !== undefined) ? { escalatedToTeam: `${rows.filter((r) => r.escalated).length}/${rows.length}` } : {}),
+    ...(rows.length && rows.every((r) => r.models) ? { modelCallsServedBy: servedBy(rows) } : {}),
   };
 
   mkdirSync(out, { recursive: true });
@@ -147,7 +164,7 @@ function writeResults(rows: Row[], print: boolean) {
   const md = [
     `# WarRoom eval results`,
     ``,
-    `Generated ${new Date().toISOString()} · ${variant === "single" ? "**single-agent baseline**" : variant === "adaptive" ? "**adaptive** (first responder, team on failed checks)" : "agent team"} · mode \`${mode}\` · memory ${useMemory ? "on" : "off"} · ${rows.length} runs · models: smart \`${models.smart[0]}\`, fast \`${models.fast[0]}\``,
+    `Generated ${new Date().toISOString()} · ${variant === "single" ? "**single-agent baseline**" : variant === "adaptive" ? "**adaptive** (first responder, team on failed checks)" : "agent team"} · mode \`${mode}\` · memory ${useMemory ? "on" : "off"} · ${rows.length} runs · models configured: smart \`${models.smart[0]}\`, fast \`${models.fast[0]}\` (with failover; see modelCallsServedBy)`,
     ``,
     `| Metric | Value |`,
     `| --- | --- |`,

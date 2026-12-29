@@ -51,6 +51,8 @@ export interface EvalSummary {
   smart: string;
   fast: string;
   fixResolves?: string;
+  /** Models that actually served the calls, when the eval recorded them. */
+  servedBy?: string[];
 }
 
 type Action = { type: "event"; event: RunEvent } | { type: "reset" } | { type: "load"; events: RunEvent[] } | { type: "lost"; error: string };
@@ -444,6 +446,13 @@ function Roster({ health, className }: { health: Health | null; className?: stri
   );
 }
 
+/** Which models the benchmark ran on: what actually answered, not just what was configured. */
+function servedText(s: EvalSummary) {
+  if (!s.servedBy?.length) return `${shortModel(s.smart)} with ${shortModel(s.fast)}`;
+  const served = s.servedBy.map(shortModel).join(" and ");
+  return s.servedBy.includes(s.smart) ? `model calls served by ${served}` : `every model call served by ${served} (${shortModel(s.smart)}, configured for reasoning roles, was unavailable and failover took over)`;
+}
+
 function EvalStrip({ s }: { s: EvalSummary }) {
   const cells = [
     { value: `${s.correct}/${s.runs}`, text: "root causes correct: service, category and the triggering change" },
@@ -464,7 +473,7 @@ function EvalStrip({ s }: { s: EvalSummary }) {
         ))}
       </div>
       <p className="border-t border-line py-3 text-[12px] leading-relaxed text-ink-3">
-        From <code>npm run eval</code>: {s.runs} runs ({s.scenarios} scenarios × {s.seeds} unseen seeds), {shortModel(s.smart)} with {shortModel(s.fast)}, graded against ground truth with no LLM judge. A small sample, not
+        From <code>npm run eval</code>: {s.runs} runs ({s.scenarios} scenarios × {s.seeds} unseen seeds), {servedText(s)}, graded against ground truth with no LLM judge. A small sample, not
         a general benchmark.{" "}
         <a href={`${REPO_URL}/blob/main/eval/RESULTS.md`} target="_blank" rel="noreferrer" className="text-ink-2 underline decoration-line-strong underline-offset-2 hover:text-ink">
           Per-run results
