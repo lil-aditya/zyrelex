@@ -1,0 +1,666 @@
+{
+  "files": [
+    "eval/results.json",
+    "eval/ablation/closed-loop/results.json"
+  ],
+  "summary": {
+    "withDiagnosis": {
+      "runs": 32,
+      "rules": 32,
+      "earlyWarnings": 8,
+      "medianLeadMinutes": 2,
+      "recurrencesCaughtEarly": 160,
+      "recurrencesTested": 160,
+      "recurrenceEarlyWarnings": 40,
+      "recurrenceMedianLeadMinutes": 2,
+      "falsePages": 0,
+      "healthyHoursPerRule": 36
+    },
+    "alertServiceOnly": {
+      "runs": 32,
+      "rules": 28,
+      "earlyWarnings": 0,
+      "medianLeadMinutes": 2,
+      "recurrencesCaughtEarly": 140,
+      "recurrencesTested": 160,
+      "recurrenceEarlyWarnings": 0,
+      "recurrenceMedianLeadMinutes": 2,
+      "falsePages": 0,
+      "healthyHoursPerRule": 36
+    },
+    "earlyWarningScenarios": [
+      "orders-intermittent-503",
+      "orders-db-disk-full"
+    ]
+  },
+  "rows": [
+    {
+      "run": "checkout-timeouts 200",
+      "diagnosis": "payments-svc",
+      "diagnosisCorrect": true,
+      "rule": "payments-svc latency_p50_ms > 340 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "checkout-timeouts 201",
+      "diagnosis": "payments-svc",
+      "diagnosisCorrect": true,
+      "rule": "payments-svc latency_p50_ms > 340 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "slow-product-pages 200",
+      "diagnosis": "inventory-svc",
+      "diagnosisCorrect": true,
+      "rule": "inventory-svc latency_p50_ms > 22 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 3,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 3
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "slow-product-pages 201",
+      "diagnosis": "inventory-svc",
+      "diagnosisCorrect": true,
+      "rule": "inventory-svc latency_p50_ms > 22 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 3,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 3
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "payment-auth-failures 200",
+      "diagnosis": "payments-svc",
+      "diagnosisCorrect": true,
+      "rule": "payments-svc error_rate > 1.2% for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 1,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 1
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "orders-svc error_rate > 1.4% for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "payment-auth-failures 201",
+      "diagnosis": "payments-svc",
+      "diagnosisCorrect": true,
+      "rule": "payments-svc error_rate > 1.2% for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 1,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 1
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "orders-svc error_rate > 1.4% for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "orders-intermittent-503 200",
+      "diagnosis": "orders-svc",
+      "diagnosisCorrect": true,
+      "rule": "orders-svc memory_mb > 600 MiB for 2 min",
+      "verdict": "early_warning",
+      "leadMinutes": 37,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 5,
+        "medianLeadMinutes": 35
+      },
+      "falsePages": 0,
+      "alertServiceOnly": null
+    },
+    {
+      "run": "orders-intermittent-503 201",
+      "diagnosis": "orders-svc",
+      "diagnosisCorrect": true,
+      "rule": "orders-svc memory_mb > 630 MiB for 1 min",
+      "verdict": "early_warning",
+      "leadMinutes": 36,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 5,
+        "medianLeadMinutes": 36
+      },
+      "falsePages": 0,
+      "alertServiceOnly": null
+    },
+    {
+      "run": "checkout-provider-errors 200",
+      "diagnosis": "payment-provider",
+      "diagnosisCorrect": true,
+      "rule": "payment-provider probe_latency_ms > 470 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "checkout-provider-errors 201",
+      "diagnosis": "payment-provider",
+      "diagnosisCorrect": true,
+      "rule": "payment-provider probe_latency_ms > 470 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "flash-sale-capacity 200",
+      "diagnosis": "catalog-svc",
+      "diagnosisCorrect": true,
+      "rule": "catalog-svc latency_p50_ms > 45 ms for 1 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p50_ms > 91 ms for 1 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "flash-sale-capacity 201",
+      "diagnosis": "catalog-svc",
+      "diagnosisCorrect": true,
+      "rule": "catalog-svc latency_p50_ms > 45 ms for 1 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p50_ms > 91 ms for 1 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "cert-expiry 200",
+      "diagnosis": "inventory-svc",
+      "diagnosisCorrect": true,
+      "rule": "catalog-svc error_rate > 1.1% for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 1,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 1
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway error_rate > 1.4% for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "cert-expiry 201",
+      "diagnosis": "inventory-svc",
+      "diagnosisCorrect": true,
+      "rule": "catalog-svc error_rate > 1.1% for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 1,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 1
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway error_rate > 1.4% for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "orders-db-disk-full 200",
+      "diagnosis": "orders-db",
+      "diagnosisCorrect": true,
+      "rule": "orders-db disk_used_pct > 69% for 2 min",
+      "verdict": "early_warning",
+      "leadMinutes": 37,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 5,
+        "medianLeadMinutes": 36
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "orders-svc latency_p99_ms > 1200 ms for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "orders-db-disk-full 201",
+      "diagnosis": "orders-db",
+      "diagnosisCorrect": true,
+      "rule": "orders-db disk_used_pct > 65% for 1 min",
+      "verdict": "early_warning",
+      "leadMinutes": 43,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 5,
+        "medianLeadMinutes": 41
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "orders-svc latency_p99_ms > 1200 ms for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "checkout-timeouts 300",
+      "diagnosis": "payments-svc",
+      "diagnosisCorrect": true,
+      "rule": "payments-svc latency_p50_ms > 340 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "checkout-timeouts 301",
+      "diagnosis": "payments-svc",
+      "diagnosisCorrect": true,
+      "rule": "payments-svc latency_p50_ms > 340 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "slow-product-pages 300",
+      "diagnosis": "inventory-svc",
+      "diagnosisCorrect": true,
+      "rule": "inventory-svc latency_p50_ms > 22 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 3,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 3
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "slow-product-pages 301",
+      "diagnosis": "inventory-svc",
+      "diagnosisCorrect": true,
+      "rule": "inventory-svc latency_p50_ms > 22 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 3,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 3
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "payment-auth-failures 300",
+      "diagnosis": "payments-svc",
+      "diagnosisCorrect": true,
+      "rule": "payments-svc error_rate > 1.2% for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 1,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 1
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "orders-svc error_rate > 1.4% for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "payment-auth-failures 301",
+      "diagnosis": "payments-svc",
+      "diagnosisCorrect": true,
+      "rule": "payments-svc error_rate > 1.2% for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 1,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 1
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "orders-svc error_rate > 1.4% for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "orders-intermittent-503 300",
+      "diagnosis": "orders-svc",
+      "diagnosisCorrect": true,
+      "rule": "orders-svc memory_mb > 630 MiB for 1 min",
+      "verdict": "early_warning",
+      "leadMinutes": 34,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 5,
+        "medianLeadMinutes": 36
+      },
+      "falsePages": 0,
+      "alertServiceOnly": null
+    },
+    {
+      "run": "orders-intermittent-503 301",
+      "diagnosis": "orders-svc",
+      "diagnosisCorrect": true,
+      "rule": "orders-svc memory_mb > 630 MiB for 1 min",
+      "verdict": "early_warning",
+      "leadMinutes": 36,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 5,
+        "medianLeadMinutes": 36
+      },
+      "falsePages": 0,
+      "alertServiceOnly": null
+    },
+    {
+      "run": "checkout-provider-errors 300",
+      "diagnosis": "payment-provider",
+      "diagnosisCorrect": true,
+      "rule": "payment-provider probe_latency_ms > 470 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "checkout-provider-errors 301",
+      "diagnosis": "payment-provider",
+      "diagnosisCorrect": true,
+      "rule": "payment-provider probe_latency_ms > 470 ms for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p99_ms > 570 ms for 2 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "flash-sale-capacity 300",
+      "diagnosis": "catalog-svc",
+      "diagnosisCorrect": true,
+      "rule": "catalog-svc latency_p50_ms > 45 ms for 1 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p50_ms > 91 ms for 1 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "flash-sale-capacity 301",
+      "diagnosis": "catalog-svc",
+      "diagnosisCorrect": true,
+      "rule": "catalog-svc latency_p50_ms > 45 ms for 1 min",
+      "verdict": "sooner",
+      "leadMinutes": 2,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 2
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway latency_p50_ms > 91 ms for 1 min",
+        "leadMinutes": 2
+      }
+    },
+    {
+      "run": "cert-expiry 300",
+      "diagnosis": "inventory-svc",
+      "diagnosisCorrect": true,
+      "rule": "catalog-svc error_rate > 1.1% for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 1,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 1
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway error_rate > 1.4% for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "cert-expiry 301",
+      "diagnosis": "inventory-svc",
+      "diagnosisCorrect": true,
+      "rule": "catalog-svc error_rate > 1.1% for 2 min",
+      "verdict": "sooner",
+      "leadMinutes": 1,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 0,
+        "medianLeadMinutes": 1
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "web-gateway error_rate > 1.4% for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "orders-db-disk-full 300",
+      "diagnosis": "orders-db",
+      "diagnosisCorrect": true,
+      "rule": "orders-db disk_used_pct > 64% for 2 min",
+      "verdict": "early_warning",
+      "leadMinutes": 43,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 5,
+        "medianLeadMinutes": 41
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "orders-svc latency_p99_ms > 1200 ms for 2 min",
+        "leadMinutes": 1
+      }
+    },
+    {
+      "run": "orders-db-disk-full 301",
+      "diagnosis": "orders-db",
+      "diagnosisCorrect": true,
+      "rule": "orders-db disk_used_pct > 64% for 2 min",
+      "verdict": "early_warning",
+      "leadMinutes": 43,
+      "recurrences": {
+        "tested": 5,
+        "caught": 5,
+        "caughtEarly": 5,
+        "earlyWarnings": 5,
+        "medianLeadMinutes": 41
+      },
+      "falsePages": 0,
+      "alertServiceOnly": {
+        "rule": "orders-svc latency_p99_ms > 1200 ms for 2 min",
+        "leadMinutes": 1
+      }
+    }
+  ]
+}

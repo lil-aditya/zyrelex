@@ -53,6 +53,8 @@ export interface EvalSummary {
   fixResolves?: string;
   /** Models that actually served the calls (after failover), most calls first, when the eval recorded them. */
   servedBy?: Array<{ model: string; calls: number }>;
+  /** Alert rules written from these runs' diagnoses, backtested on held-out data. */
+  prevention?: { runs: number; earlyWarnings: number; minLead: number; maxLead: number; falsePages: number; hours: number };
 }
 
 type Action = { type: "event"; event: RunEvent } | { type: "reset" } | { type: "load"; events: RunEvent[] } | { type: "lost"; error: string };
@@ -195,6 +197,8 @@ export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenario
   };
 
   const noLLM = Boolean(health && !health.llm.gemini && !health.llm.fallback && !apiKey);
+  const failedScenario = run.status === "failed" && !replay && run.source?.kind === "scenario" ? run.source.scenarioId : null;
+  const fallback = failedScenario ? recordings.find((r) => r.file.startsWith(`${failedScenario}-`)) : undefined;
   const wide = view === "run";
 
   return (
@@ -235,7 +239,17 @@ export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenario
       </header>
 
       {view === "run" ? (
-        <RunView key={run.runId ?? "live"} state={run} events={events} replay={replay} slices={replay ? 0 : slices} initialRef={deepRef} onStop={() => abortRef.current?.abort()} onReset={reset} />
+        <RunView
+          key={run.runId ?? "live"}
+          state={run}
+          events={events}
+          replay={replay}
+          slices={replay ? 0 : slices}
+          initialRef={deepRef}
+          onStop={() => abortRef.current?.abort()}
+          onReset={reset}
+          {...(fallback ? { onWatchRecording: () => void openRecording(fallback.file) } : {})}
+        />
       ) : (
         <main className="mx-auto w-full max-w-[1240px] px-5 pb-24 sm:px-8">
           {/* Hero */}
@@ -250,7 +264,8 @@ export function WarRoomApp({ scenarios, evalSummary, ablation = [] }: { scenario
               <p className="mt-7 max-w-[35rem] text-[16.5px] leading-[1.65] text-ink-2">
                 When an alert fires, a first-responder agent investigates. Ordinary code checks its report: every citation, whether the cause came before the effect, whether undoing it
                 fixes it. If anything fails, a team of seven more agents takes over, with specialists, a skeptic and a second round. Candidate fixes are tested in a digital twin of the
-                incident, and if the fix that works points somewhere else, the twin overrules the diagnosis. A human signs off.
+                incident, and if the fix that works points somewhere else, the twin overrules the diagnosis. Then code writes the alert that would have caught it earlier and
+                backtests it. A human signs off.
               </p>
               <div className="mt-9 flex flex-wrap items-center gap-3">
                 <a href="#incidents" className={btn("primary")}>
@@ -431,7 +446,7 @@ function Roster({ health, className }: { health: Health | null; className?: stri
       <div className="space-y-2 border-t border-line bg-surface-2/50 px-4 py-3">
         {[
           ["Verifier", "Plain code, no model: resolves every citation and checks that the trigger precedes the first anomaly."],
-          ["Digital twin", "Re-simulates the incident with each proposed fix applied and measures whether the alert metric recovers. If the fix that works acts elsewhere, it overrules the diagnosis."],
+          ["Digital twin", "Re-simulates the incident with each proposed fix applied and measures whether the alert metric recovers. If the fix that works acts elsewhere, it overrules the diagnosis. It also backtests the alert written for next time."],
           ["Incident memory", "Recalls past incidents with a matching telemetry fingerprint, as hypotheses to test."],
         ].map(([t, d]) => (
           <div key={t} className="flex items-start gap-3">
@@ -482,6 +497,15 @@ function EvalStrip({ s }: { s: EvalSummary }) {
           Per-run results
         </a>
       </p>
+      {s.prevention && (
+        <p className="border-t border-line py-3 text-[12px] leading-relaxed text-ink-3">
+          Alert rules written by code from these diagnoses and the ablation&rsquo;s ({s.prevention.runs} runs): {s.prevention.earlyWarnings} would have paged {s.prevention.minLead}–{s.prevention.maxLead} min
+          before the real alert (every slow-burn incident), with {s.prevention.falsePages} false pages in {s.prevention.hours.toLocaleString("en-US")} h of held-out normal traffic.{" "}
+          <a href={`${REPO_URL}/blob/main/eval/prevention/RESULTS.md`} target="_blank" rel="noreferrer" className="text-ink-2 underline decoration-line-strong underline-offset-2 hover:text-ink">
+            Prevention backtest
+          </a>
+        </p>
+      )}
     </section>
   );
 }

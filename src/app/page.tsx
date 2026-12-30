@@ -1,6 +1,7 @@
 import { WarRoomApp, type EvalSummary } from "@/components/WarRoomApp";
 import { ablationSummaries } from "@/lib/eval/summaries";
 import { listScenarios } from "@/lib/sim/scenarios";
+import prevention from "../../eval/prevention/results.json";
 import results from "../../eval/results.json";
 
 /** Headline numbers for the landing page, taken from the committed eval run (never hand-written). */
@@ -24,6 +25,24 @@ function evalSummary(): EvalSummary | null {
     ...(typeof summary.modelCallsServedBy === "string"
       ? { servedBy: summary.modelCallsServedBy.split(", ").map((x) => ({ model: x.split(":")[0].trim(), calls: Number(x.split(":")[1]) || 0 })) }
       : {}),
+    ...preventionSummary(),
+  };
+}
+
+/** The prevention backtest over the eval runs' diagnoses (scripts/eval-prevention.ts). */
+function preventionSummary(): Pick<EvalSummary, "prevention"> {
+  const w = prevention.summary?.withDiagnosis;
+  const early = (prevention.rows ?? []).filter((r) => r.verdict === "early_warning" && typeof r.leadMinutes === "number").map((r) => r.leadMinutes as number);
+  if (!w || !early.length) return {};
+  return {
+    prevention: {
+      runs: w.runs,
+      earlyWarnings: w.earlyWarnings,
+      minLead: Math.min(...early),
+      maxLead: Math.max(...early),
+      falsePages: w.falsePages,
+      hours: w.rules * w.healthyHoursPerRule,
+    },
   };
 }
 
