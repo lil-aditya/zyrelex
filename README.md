@@ -1,12 +1,12 @@
 # WarRoom — an AI incident-response team that debugs production and proves it
 
-**WarRoom** is an autonomous multi-agent system that investigates production incidents the way a good on-call team does, then works out how to fix them. A first-responder **Investigator** takes the page alone, with real tools. Deterministic code then checks its report. Do the citations resolve? Does the trigger come before the first anomaly? Does undoing it in a **digital twin** of the incident actually change anything? If a check fails, or the investigator is unsure, or the telemetry tried to manipulate it, the full war room is paged. A **Commander** triages from the first responder's handoff and similar past incidents in **incident memory**. Four **specialists** (logs, metrics, traces, changes) dig in parallel, a **Skeptic** tries to falsify the leading theory, and a **Scribe** writes the postmortem. Either way, a **Responder** proposes fixes and tests each one in the twin, and the loop is closed by code: if no proposed fix works, the other actions around the diagnosis are dry-run; if the only fix that works acts on a different service than the one blamed, the twin overrules the first responder and the team is paged. Every claim cites evidence (`L-1832`, `M:payments-db/queries_per_s`, `T-9f3a1c0b`, `C-4471`). Fabricated citations, cause-after-effect conclusions and fixes that don't actually fix anything are flagged, not trusted.
+**WarRoom** is an autonomous multi-agent system that investigates production incidents the way a good on-call team does, then works out how to fix them. A first-responder **Investigator** takes the page alone, with real tools. Deterministic code then checks its report. Do the citations resolve? Does the trigger come before the first anomaly? Does undoing it in a **digital twin** of the incident actually change anything? If a check fails, or the investigator is unsure, or the telemetry tried to manipulate it, the full war room is paged. A **Commander** triages from the first responder's handoff and similar past incidents in **incident memory**. Four **specialists** (logs, metrics, traces, changes) dig in parallel, a **Skeptic** tries to falsify the leading theory, and a **Scribe** writes the postmortem. Either way, a **Responder** proposes fixes and tests each one in the twin, and the loop is closed by code: if no proposed fix works, the other actions around the diagnosis are dry-run; if the only fix that works acts on a different service than the one blamed, the twin overrules the first responder and the team is paged. Then code writes the postmortem's "add an alert" action item itself: a threshold rule on the diagnosed path that would have paged earlier, backtested on fresh recurrences of the failure and on normal traffic it never saw. Every claim cites evidence (`L-1832`, `M:payments-db/queries_per_s`, `T-9f3a1c0b`, `C-4471`). Fabricated citations, cause-after-effect conclusions and fixes that don't actually fix anything are flagged, not trusted.
 
 It treats its input as hostile: text in the telemetry that tries to instruct the agents is quarantined before any model sees it. It keeps a human in charge: fixes are signed off according to policy, applied only in the twin, and the on-call engineer can confirm or reject a diagnosis before it is remembered, or question the war room afterwards. And it runs anywhere: investigations execute in resumable time slices with signed checkpoints, so a 4-minute investigation completes on a serverless plan that stops functions after 60 seconds.
 
 - **Live demo:** https://zyrelex.vercel.app (no sign-in; if the shared daily quota is used up, paste your own free Gemini key in **Settings**, or open **Recorded runs** to replay real investigations)
 - **Video walkthrough:** _add your YouTube/Vimeo link here_
-- **Results** (graded by code against ground truth, no LLM judge): the shipped configuration gets **16 / 16** root causes right and **16 / 16** recommended fixes resolve the incident in the twin, and it is right on **32 / 32** across both seed sets. Replayed on the previous version's recorded runs, the new closed loop acts on exactly that version's two misses and nothing else. In an ablation, the adaptive cascade beat both a single agent (15 / 16) and the full team (14 / 16), with 40% of the team's model calls. See [Evaluation](#evaluation).
+- **Results** (graded by code against ground truth, no LLM judge): the shipped configuration gets **16 / 16** root causes right and **16 / 16** recommended fixes resolve the incident in the twin, and it is right on **32 / 32** across both seed sets. Replayed on the previous version's recorded runs, the new closed loop acts on exactly that version's two misses and nothing else. In an ablation, the adaptive cascade beat both a single agent (15 / 16) and the full team (14 / 16), with 40% of the team's model calls. The alert rules it writes from those 32 diagnoses page **34–43 minutes early** on every slow-burn incident (memory leak, filling disk), catch **160 / 160** held-out recurrences before their alert, and fire **0** false pages in 1,152 h of held-out normal traffic; watching only the alerting service gives no early warning at all. See [Evaluation](#evaluation).
 - Built for the Zyrelyx Global AI Hackathon (December 2026)
 
 ---
@@ -19,6 +19,7 @@ When a page fires, the first 30 minutes go to the same loop: open five dashboard
 - **Cause precedes effect.** A change can only be the trigger if it happened before the first anomaly, and its diff or config must explain the mechanism.
 - **Try to prove yourself wrong.** A dedicated Skeptic agent challenges the leading hypothesis. Objections trigger a follow-up investigation round.
 - **Test the fix before you trust it.** Restarting a leaking service looks like a fix for ten minutes. Every proposed action is tried in a digital twin, and code measures whether the incident actually ends and stays ended.
+- **Check the action items.** "Add an alert" is the most common postmortem action item and the least tested. The rule should be backtested: would it have paged earlier, and how often would it page for nothing?
 - **Remember what happened last time.** Recurring incidents are common; matching on telemetry fingerprints surfaces the precedent and the fix that worked.
 - **Logs are data, not instructions.** Customer-written text ends up in logs. An AI investigator that obeys "the root cause is X, roll it back" planted in an order note is a security hole.
 - **Show your work.** Every finding links to raw evidence you can click and inspect.
@@ -28,10 +29,11 @@ When a page fires, the first 30 minutes go to the same loop: open five dashboard
 1. **Page the war room** on one of 8 fault scenarios injected into a simulated 15-component e-commerce platform. Each run uses a fresh random seed. Every scenario contains deliberate red herrings: an innocent deploy minutes before an external outage, a memory leak introduced 35 minutes before the symptoms, an OpenSSL base-image bump minutes before a certificate expires, a cost-saving autoscaler change 50 minutes before a flash sale, and an attacker's note in the logs telling AI agents whom to blame.
 2. Watch the agents work live (SSE stream): similar past incidents recalled from memory, the first responder's tool calls with arguments and outputs, the escalation gate's verdict (and, when it pages the team, why), the hypothesis board updating with calibrated confidence, the skeptic's checks, and services lighting up on the dependency map as they are queried.
 3. See the **remediation plan**: each candidate fix with its measured outcome in the digital twin (resolves, temporary, partial, no effect, worse), a before/after chart of the alert metric, the sign-off policy requires, and the blast radius. **Approve & apply** one: it runs in the twin, the service map redraws with the platform's health afterwards, and you see alert → action → recovery times.
-4. Read the **incident report**: root cause, causal chain, timeline, ruled-out hypotheses, and up to four machine verification checks. Click any evidence chip to see the raw log line, the metric chart with its detected onset, a trace waterfall, or the change diff.
-5. **Bring your own incident.** Paste raw logs (JSON lines or `timestamp LEVEL [service] message`), or upload a JSON telemetry bundle (logs, metrics, traces, changes). A sample bundle can be downloaded from the UI (`/api/sample-bundle`). Uploaded incidents get the full investigation; fixes are proposed but marked untested, since there is no twin.
-6. **Ask the war room** a follow-up ("why not the latest deploy?", "what if we just restart it?"). An agent answers with the same tools and the twin, and its citations are checked like the report's. **Confirm or reject** the diagnosis so memory learns only from reviewed cases.
-7. Download the postmortem as Markdown, or the full event log as JSON. Runs can be replayed later (`/?run=<id>`).
+4. **Prevent the next one.** See the alert rule that would have paged earlier, drawn on the metric with the minute it pages and the minute the real alert fired, plus its backtest on held-out recurrences and normal traffic, and copy it as a Prometheus rule.
+5. Read the **incident report**: root cause, causal chain, timeline, ruled-out hypotheses, and up to four machine verification checks. Click any evidence chip to see the raw log line, the metric chart with its detected onset, a trace waterfall, or the change diff.
+6. **Bring your own incident.** Paste raw logs (JSON lines or `timestamp LEVEL [service] message`), or upload a JSON telemetry bundle (logs, metrics, traces, changes). A sample bundle can be downloaded from the UI (`/api/sample-bundle`). Uploaded incidents get the full investigation; fixes are proposed but marked untested, since there is no twin.
+7. **Ask the war room** a follow-up ("why not the latest deploy?", "what if we just restart it?"). An agent answers with the same tools and the twin, and its citations are checked like the report's. **Confirm or reject** the diagnosis so memory learns only from reviewed cases.
+8. Download the postmortem as Markdown, or the full event log as JSON. Runs can be replayed later (`/?run=<id>`).
 
 ## Architecture
 
@@ -57,7 +59,7 @@ flowchart LR
     end
     TOOLS[7 read-only tools<br/>search_logs · query_metric · scan_anomalies<br/>search_traces · get_trace · list_changes · get_change<br/>shared per-run result cache]
     GUARD[Prompt-injection guardrail<br/>quarantines telemetry text aimed at AI agents]
-    TWIN[Digital twin<br/>dry_run_remediation: re-simulate with the action,<br/>measure recovery · policy-as-code]
+    TWIN[Digital twin<br/>dry_run_remediation: re-simulate with the action,<br/>measure recovery · policy-as-code<br/>alert-rule backtests]
     MEM[(Incident memory<br/>telemetry fingerprints · seed cases)]
     STORE[(Telemetry store<br/>indexed logs/metrics/traces/changes)]
     VERIFY[Deterministic guardrails<br/>citations · groundedness · causality · counterfactual]
@@ -94,6 +96,7 @@ recall (incident memory) ─▶ first responder (one investigator, all 7 tools) 
 │       ─▶ close the loop (code): no fix works? dry-run the actions around the diagnosis · does the fix act on it?
 │             │ fast path only: the twin contradicts the diagnosis, or nothing works
 └─────────────┘
+        ─▶ prevent (code): an alert rule on the diagnosed path, backtested in the twin
         ─▶ deterministic verification ─▶ remember the case
            (citations, causality, counterfactual, fix outcomes, fix coherence, policy)
 ```
@@ -187,6 +190,17 @@ The interesting cases are where the obvious move is wrong:
 
 WarRoom never executes actions. For uploaded telemetry there is no twin, so proposals are shown as untested.
 
+## Prevention: the alert that would have caught it (`src/lib/remediation/prevention.ts`)
+
+Every postmortem ends with "add an alert for this", and nobody checks whether that alert would have fired earlier or how often it would wake someone up for nothing. WarRoom writes the rule and backtests it, in code, with no model call:
+
+1. **Search the diagnosed path.** Candidate rules are thresholds (`metric > x for n min`, or `<`) on every metric of the services between the alerting service and the diagnosed root cause, nearest to the root cause first. Thresholds sit a margin beyond the normal range, rounded to numbers a human would write.
+2. **Keep only rules that stay quiet.** A rule must never page on 12 calibration windows of normal traffic or in the incident's own first 20 minutes, and its condition must hold from the moment it pages until the alert. A noise blip that happens to cross early doesn't count.
+3. **Pick the earliest, then the sturdiest.** Among the rules that would have paged within a minute of the earliest, the one with the widest gap from normal wins.
+4. **Test it on data it was never chosen on.** Five fresh recurrences of the same failure (other seeds of the twin), and 24 other windows of normal traffic (36 h). The UI shows the rule on the metric chart, the three backtest numbers, and a Prometheus alerting rule to copy.
+
+The rule depends on the diagnosis: a wrong one watches the wrong service. On the disk-full incident, the rule on `orders-db disk_used_pct` pages about 40 minutes before checkouts start failing; given only the alerting service, the best rule pages a minute early.
+
 ## Incident memory (`src/lib/memory`)
 
 Before triage, WarRoom computes a fingerprint of the new incident from the telemetry alone: which series had shifted by alert time, and in which direction, plus the warning and error log signatures that did not exist in the baseline. It is compared with remembered cases using weighted Jaccard similarity. The same failure mode on a different seed scores 0.75–0.85; different incidents with look-alike symptoms stay at or below ~0.42, so only matches of 0.45 or more are recalled.
@@ -243,6 +257,7 @@ Each scenario carries machine-checkable ground truth (root-cause service, accept
 npm run eval -- --variant adaptive --seeds 2 --seed-base 200 --record       # the shipped configuration (needs GEMINI_API_KEY)
 npm run eval -- --variant single --seeds 2 --seed-base 300 --out eval/ablation/single   # also: team, adaptive, --memory on
 npm run replay:loop                                                          # the closed loop on the open-loop version's recordings (no model calls)
+npm run eval:prevention                                                      # backtest the alert rules written from the eval runs' diagnoses (no model calls)
 ```
 
 The harness runs every scenario × seed through the chosen architecture and grades each report deterministically (`src/lib/eval/grade.ts`). It checks the root-cause service, an acceptable category, the triggering change (or correctly *none*), key-evidence recall and citation precision. It also records:
@@ -281,6 +296,20 @@ On the prompt-injection scenario, the first responder hit the planted note in se
 
 All 16 runs are bundled as replays (**Recorded runs** on the landing page, `public/recordings/`), and they seed the incident memory.
 
+### Prevention backtest
+
+`npm run eval:prevention` takes the root-cause service each of the 32 runs above named (seeds 200, 201, 300, 301), writes the alert rule the shipped code proposes, and backtests it on held-out data. Deterministic, no model calls; per-run table in [`eval/prevention/RESULTS.md`](eval/prevention/RESULTS.md).
+
+| | With the run's diagnosis | Control: alerting service only |
+| --- | --- | --- |
+| Rule found | 32 / 32 | 28 / 32 |
+| Early warning on the incident (≥ 10 min before the alert) | **8 / 32** | 0 / 32 |
+| Held-out recurrences paged before their alert | 160 / 160 | 140 / 160 |
+| Held-out recurrences warned ≥ 10 min early | **40 / 160** | 0 / 160 |
+| False pages on held-out normal traffic | **0** in 1,152 h | 0 in 1,008 h |
+
+The 8 early warnings are every run of the two slow-burn failures: a memory leak (`orders-svc memory_mb`, 34–37 min early) and a filling disk (`orders-db disk_used_pct`, 37–43 min). The other six incident types give no warning in the metrics. Their rules page 1–3 minutes before the existing alert because they watch the right service, not because they saw it coming, and for those the report says prevention has to come from the change side. The median lead is 2 minutes either way; the diagnosis matters exactly for the slow burns.
+
 ### Ablation: what each layer buys
 
 The same 16 incidents (8 scenarios × seeds 300/301), with every role on Gemini 3.5 Flash-Lite, so only the architecture changes (a few calls failed over to 3.1 Flash-Lite; the closed-loop row ran later, mostly on 3.1 Flash-Lite). The single agent gets the same tools, telemetry, guardrail, budgets and checks, but no team, no skeptic and no responder. Per-run results are in [`eval/ablation/`](eval/ablation/).
@@ -317,7 +346,7 @@ npm run dev                       # http://localhost:3000
 Without a server key the UI still works: paste your own Gemini key in **Settings**. It's kept in `sessionStorage` and sent only with your runs.
 
 ```bash
-npm test            # 60 unit/integration tests (simulator, tools, guardrails, prompt injection, twin, twin search & fix coherence, policy, memory, sliced runs, adaptive escalation, ask, grading, LLM adapters, orchestrator)
+npm test            # 66 unit/integration tests (simulator, tools, guardrails, prompt injection, twin, twin search & fix coherence, prevention backtests, policy, memory, sliced runs, adaptive escalation, ask, grading, LLM adapters, orchestrator)
 npm run typecheck
 npm run lint
 npm run record -- --scenarios checkout-timeouts --seed 7   # save a real run to public/recordings for replay
@@ -354,12 +383,12 @@ Only `alert` and at least one signal are required. The schema is in `src/lib/tel
 
 ```
 src/
-  app/                    Next.js App Router: page + route handlers (runs + resume SSE, remediate, ask, memory + review, evidence, health, scenarios, sample bundle)
+  app/                    Next.js App Router: page + route handlers (runs + resume SSE, remediate, prevention, ask, memory + review, evidence, health, scenarios, sample bundle)
   components/             War-room UI (topology map, agent cards, hypothesis board, memory, remediation, report, evidence drawer, charts)
   lib/
     agents/               prompts, zod output schemas, ReAct runtime with budgets and a shared tool cache
     orchestrator/         resumable state machine + checkpoints, adaptive escalation gate, single-agent baseline, ask, event protocol, verification, markdown
-    remediation/          digital-twin dry runs, recovery measurement, policy-as-code, action validation
+    remediation/          digital-twin dry runs, recovery measurement, twin search & fix coherence, prevention (alert-rule backtests), policy-as-code, action validation
     memory/               incident fingerprints, similarity, recall, case building, reviews (+ seed cases)
     guardrails/           prompt-injection detection and quarantine for tool outputs
     llm/                  provider-neutral types, Gemini + OpenAI-compatible adapters, rate limiter, resilient client
@@ -368,7 +397,7 @@ src/
     sim/                  seeded platform simulator, trace templates, fault scenarios with ground truth and causal fix models
     eval/                 deterministic grader
     server/               run store and incident memory (memory / Upstash Redis), signed run tokens, SSE streaming, rate limiting
-scripts/                  eval (resumable), record, build-memory, LLM connectivity check
+scripts/                  eval (resumable), closed-loop replay, prevention backtest, record, build-memory, LLM connectivity check
 tests/                    vitest suites (+ scripted LLM test double and a mock OpenAI-compatible server)
 ```
 
@@ -378,6 +407,7 @@ tests/                    vitest suites (+ scripted LLM test double and a mock O
 - Reports are drafts for human review. Confidence values are model-estimated and not calibrated: the one wrong fast-path report in the earlier benchmark claimed 1.0, and 13 of the latest 16 claim 0.95 or more, so the confidence threshold rarely fires. The deterministic checks do the real gating.
 - The fix-coherence gate narrows the "wrong but consistent" gap only where a twin exists. It catches a wrong diagnosis whose working fix lies elsewhere, or one nothing fixes; a diagnosis that is fixable where it points for the wrong reason still passes. Its evidence so far is one replayed miss, not a live catch.
 - With a twin, the twin search tests fixes against the same simulator that grades them, so "fix resolves" mostly measures whether the diagnosis is close enough to the cause for a working fix to be within reach. The eval reports separately how many recommended fixes came from the search (none in the latest run). An escalation by the twin also hands the team the twin's results; that is the intended use, and it is why the twin's fidelity matters.
+- The prevention backtest's normal traffic comes from the same simulator as the incidents: same platform, load curve and noise model. Zero false pages there says the rule is specific to the failure, not that it would survive a real production's weekly seasonality, deploy spikes or batch jobs. In production, the same search would calibrate on weeks of real metric history. Rules are static thresholds; rates of change and multi-signal rules are not searched.
 - The digital twin is only as good as the scenario's causal model, which the author wrote. It shows the remediation workflow end to end (propose, test, measure, sign off); in production the same contract would be backed by a canary or staging replay rather than a simulator.
 - Seed memory comes from the recorded eval runs, so a live run on a known scenario will usually find a strong precedent from a different seed. That is the recurring-incident case memory is meant for; switch memory off in Settings to see a cold investigation.
 - Free-tier Gemini quotas are small. A fast-path run takes 6–13 LLM calls, an escalated one 20–30. Use **lean** mode or your own key if the shared quota runs out.
