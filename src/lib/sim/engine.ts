@@ -424,6 +424,15 @@ function addBenignChanges(rng: Rng, ctx: ScenarioContext, quiet: string[], t0: n
 // Metrics
 // ---------------------------------------------------------------------------
 
+/**
+ * Metrics for a window with no incident: same platform, load curve and noise
+ * model as every scenario, a different random draw per `label`. Used to
+ * backtest detection rules for false pages.
+ */
+export function healthyMetrics(label: string): MetricSeries[] {
+  return buildMetrics(new World(WINDOW_MINUTES), new Rng(hashString(`healthy:${label}`)).fork("metrics"));
+}
+
 function buildMetrics(world: World, rng: Rng): MetricSeries[] {
   const out: MetricSeries[] = [];
   for (const svc of SERVICES) {

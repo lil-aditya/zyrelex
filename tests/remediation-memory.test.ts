@@ -165,6 +165,9 @@ describe("orchestrator: remediation, memory, cache", () => {
     expect(events.some((e) => e.type === "tool.result" && e.tool === "dry_run_remediation")).toBe(true);
     const report = events.find((e) => e.type === "report");
     expect(report?.type === "report" && report.markdown).toContain("Remediation plan (tested in the digital twin)");
+    // the postmortem action item: a detection rule, written and backtested by code
+    expect(rem.prevention?.healthy.falsePages).toBe(0);
+    expect(report?.type === "report" && report.markdown).toContain("Prevention (backtested in the digital twin)");
     expect(events.some((e) => e.type === "memory.recalled")).toBe(true);
     expect(events.some((e) => e.type === "memory.stored")).toBe(true);
     expect(cases).toHaveLength(1);

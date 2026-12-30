@@ -1,6 +1,7 @@
 import type { HypothesisBoard, IncidentReport, RemediationPlan, SkepticVerdict } from "../agents/schemas";
 import type { InjectionHit } from "../guardrails/injection";
 import type { MemoryMatch } from "../memory/cases";
+import type { PreventionView } from "../remediation/prevention";
 import type { FixCoherence } from "../remediation/search";
 import type { DryRunResult } from "../remediation/twin";
 import type { Severity } from "../sim/types";
@@ -61,6 +62,8 @@ export interface RemediationView {
   coherence?: FixCoherence;
   /** The Responder's pick did not resolve it in the twin, so the twin's best verified option is recommended instead. */
   overridden?: boolean;
+  /** Postmortem action item: a detection rule written and backtested by code. */
+  prevention?: PreventionView;
 }
 
 export interface Verification {

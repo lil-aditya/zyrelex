@@ -34,6 +34,7 @@ import { buildCase, precedentsBlock, recall, type MemoryMatch, type MemoryPort }
 import { fingerprint } from "../memory/fingerprint";
 import { OUTCOME_RANK } from "../remediation/measure";
 import { DECISION_RANK } from "../remediation/policy";
+import { proposeDetection } from "../remediation/prevention";
 import { actsOnDiagnosis, fixCoherence, twinSearch, type Diagnosis } from "../remediation/search";
 import { dryRun, type DryRunResult } from "../remediation/twin";
 import type { TelemetryBundle } from "../sim/types";
@@ -591,6 +592,9 @@ Digital twin results for fixes around that diagnosis: ${remediation.results.map(
             break;
           }
           const degraded = Boolean(cp.finalize.reportDegraded);
+          // Prevention: code writes the alert that would have caught it earlier and backtests it in the twin.
+          const prevention = proposeDetection(store, dx);
+          if (prevention) remediation.prevention = prevention;
           emit({ type: "remediation", ...remediation });
           const verification = verifyReport(store, report);
           emit({

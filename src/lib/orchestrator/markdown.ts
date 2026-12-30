@@ -50,6 +50,19 @@ export function reportToMarkdown(report: IncidentReport, alert: AlertView, verif
     if (remediation.search) lines.push(`> Twin search: code dry-ran ${remediation.search.tested} more actions around the diagnosis and added ${remediation.search.added}.`, "");
     if (remediation.overridden) lines.push("> The Responder's pick did worse in the twin, so the twin's best verified option is recommended.", "");
   }
+  const pv = remediation?.prevention;
+  if (pv) {
+    lines.push("## Prevention (backtested in the digital twin)", "");
+    const lead = pv.incident.leadMinutes;
+    lines.push(
+      pv.verdict === "none"
+        ? `No metric on the diagnosed path moved before the existing alert. Best rule found: \`${pv.rule.text}\`. Prevention here has to come from the change side (a check before the change ships).`
+        : `- [ ] Add alert: \`${pv.rule.text}\` (would have paged ${lead} min before the existing alert in this incident${pv.verdict === "sooner" ? "; no real early warning, a tighter page on the right service" : ""})`,
+      "",
+      `Held out: caught ${pv.recurrences.caughtEarly} of ${pv.recurrences.tested} fresh recurrences of the same failure before their alert${pv.recurrences.medianLeadMinutes !== null ? ` (median ${pv.recurrences.medianLeadMinutes} min)` : ""}; ${pv.healthy.falsePages} false pages in ${pv.healthy.hours} h of normal traffic. Chosen from ${pv.considered} rules that stayed quiet on ${pv.calibration.windows} other normal windows. Written and tested by code, no model call.`,
+      "",
+    );
+  }
   lines.push("## Verification (automated)", "");
   lines.push(`- Citations: ${verification.validRefs}/${verification.citedRefs} refs resolve in telemetry${verification.invalidRefs.length ? ` (unresolvable: ${verification.invalidRefs.join(", ")})` : ""}`);
   lines.push(`- Groundedness: ${pct(verification.groundedness)} of timeline/evidence claims cite valid evidence`);

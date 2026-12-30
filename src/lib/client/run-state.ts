@@ -168,8 +168,8 @@ export function reduceRun(state: RunState, e: RunEvent): RunState {
     case "memory.stored":
       return { ...s, memory: { searched: s.memory?.searched ?? 0, matches: s.memory?.matches ?? [], storedAs: e.caseId } };
     case "remediation": {
-      const { plan, results, recommended, best, twin, degraded, search, coherence, overridden } = e;
-      return { ...s, remediation: { plan, results, recommended, best, twin, degraded, ...(search ? { search } : {}), ...(coherence ? { coherence } : {}), ...(overridden ? { overridden } : {}) } };
+      const { plan, results, recommended, best, twin, degraded, search, coherence, overridden, prevention } = e;
+      return { ...s, remediation: { plan, results, recommended, best, twin, degraded, ...(search ? { search } : {}), ...(coherence ? { coherence } : {}), ...(overridden ? { overridden } : {}), ...(prevention ? { prevention } : {}) } };
     }
     case "llm.retry":
       return {
