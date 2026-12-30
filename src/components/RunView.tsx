@@ -12,6 +12,7 @@ import { EvidenceDrawer } from "./EvidenceDrawer";
 import { GuardrailBanner } from "./GuardrailBanner";
 import { HypothesisBoardView } from "./HypothesisBoard";
 import { MemoryPanel } from "./MemoryPanel";
+import { PreventionPanel } from "./PreventionPanel";
 import { RemediationPanel, type AppliedFix } from "./RemediationPanel";
 import { ReportView } from "./ReportView";
 import { TopologyMap } from "./TopologyMap";
@@ -33,6 +34,7 @@ export function RunView({
   onStop,
   onReset,
   slices = 0,
+  onWatchRecording,
 }: {
   state: RunState;
   events: RunEvent[];
@@ -42,6 +44,8 @@ export function RunView({
   onReset: () => void;
   /** Server requests this live run has spanned beyond the first (checkpoint resumes). */
   slices?: number;
+  /** A failed live run can fall back to the recorded run of the same scenario. */
+  onWatchRecording?: () => void;
 }) {
   const [openRef, setOpenRef] = useState<string | null>(initialRef ?? null);
   const [fetched, setFetched] = useState<Record<string, EvidenceItem | null>>({});
@@ -186,6 +190,14 @@ export function RunView({
       {state.error && (
         <div className="mt-5 rounded-md border border-crit/30 bg-crit/[0.05] px-4 py-3 text-[13px] text-crit" role="alert">
           {state.error}
+          {onWatchRecording && state.status === "failed" && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-3 text-ink-2">
+              <span>The live model quota may be busy. A recorded run of this scenario plays back without any model calls.</span>
+              <button type="button" onClick={onWatchRecording} className={btn("secondary", "sm")}>
+                Watch the recorded run
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -245,6 +257,15 @@ export function RunView({
         {...(src?.kind === "scenario" ? { scenario: { scenarioId: src.scenarioId, seed: src.seed } } : {})}
         onApplied={setApplied}
       />
+
+      {state.remediation && state.report && (
+        <PreventionPanel
+          {...(state.remediation.prevention ? { view: state.remediation.prevention } : {})}
+          {...(src?.kind === "scenario" ? { scenario: { scenarioId: src.scenarioId, seed: src.seed } } : {})}
+          diagnosedService={state.report.report.root_cause.service}
+          {...(state.alert ? { alertId: state.alert.id } : {})}
+        />
+      )}
 
       <ReportView state={state} onRef={onRef} />
 

@@ -4,7 +4,8 @@ import { useMemo, useRef, useState } from "react";
 import { fmtTime } from "./ui";
 
 /**
- * Single-series time chart: 2px line, recessive grid, onset + alert markers,
+ * Single-series time chart: 2px line, recessive grid, onset + alert markers
+ * (optionally a detection-rule threshold and the minute it pages),
  * crosshair tooltip on hover, and a values table for accessibility.
  */
 export function MetricChart({
@@ -15,6 +16,8 @@ export function MetricChart({
   onset,
   alertAt,
   title,
+  threshold,
+  firesAt,
 }: {
   points: number[];
   start: number;
@@ -23,6 +26,10 @@ export function MetricChart({
   onset?: number | null;
   alertAt?: number;
   title: string;
+  /** Detection rule threshold, drawn as a dashed line. */
+  threshold?: number;
+  /** When the detection rule would have paged. */
+  firesAt?: number;
 }) {
   const W = 560;
   const H = 200;
@@ -32,11 +39,11 @@ export function MetricChart({
 
   const { min, max, ticks } = useMemo(() => {
     const lo = Math.min(0, ...points);
-    const hi = Math.max(...points);
+    const hi = Math.max(...points, threshold ?? -Infinity);
     const span = hi - lo || Math.abs(hi) || 1;
     const top = hi + span * 0.08;
     return { min: lo, max: top, ticks: [lo, lo + (top - lo) / 2, top] };
-  }, [points]);
+  }, [points, threshold]);
 
   const x = (i: number) => PAD.l + (i / Math.max(1, points.length - 1)) * (W - PAD.l - PAD.r);
   const y = (v: number) => PAD.t + (1 - (v - min) / (max - min || 1)) * (H - PAD.t - PAD.b);
@@ -77,7 +84,7 @@ export function MetricChart({
             </g>
           ))}
           {xTicks.map((i) => (
-            <text key={i} x={x(i)} y={H - 8} fontSize={10} textAnchor="middle" fill="var(--text-muted)" className="font-mono">
+            <text key={i} x={x(i)} y={H - 8} fontSize={10} textAnchor={i === points.length - 1 ? "end" : "middle"} fill="var(--text-muted)" className="font-mono">
               {fmtTime(start + i * stepMs)}
             </text>
           ))}
@@ -94,6 +101,22 @@ export function MetricChart({
               <line x1={x(idxOf(alertAt))} x2={x(idxOf(alertAt))} y1={PAD.t} y2={H - PAD.b} stroke="var(--critical)" strokeDasharray="2 3" strokeWidth={1.25} />
               <text x={x(idxOf(alertAt)) + 4} y={H - PAD.b - 5} fontSize={10} fill="var(--text-secondary)" className="font-mono">
                 alert
+              </text>
+            </g>
+          )}
+          {threshold !== undefined && (
+            <g>
+              <line x1={PAD.l} x2={W - PAD.r} y1={y(threshold)} y2={y(threshold)} stroke="var(--text-primary)" strokeDasharray="6 3" strokeWidth={1.25} />
+              <text x={W - PAD.r - 2} y={y(threshold) - 4} fontSize={10} textAnchor="end" fill="var(--text-secondary)" className="font-mono">
+                rule {fmtV(threshold)}
+              </text>
+            </g>
+          )}
+          {firesAt !== undefined && firesAt >= start && (
+            <g>
+              <line x1={x(idxOf(firesAt))} x2={x(idxOf(firesAt))} y1={PAD.t} y2={H - PAD.b} stroke="var(--good)" strokeWidth={1.5} />
+              <text x={x(idxOf(firesAt)) + (idxOf(firesAt) > points.length / 2 ? -4 : 4)} y={PAD.t + 9} fontSize={10} textAnchor={idxOf(firesAt) > points.length / 2 ? "end" : "start"} fill="var(--good)" className="font-mono">
+                rule pages {fmtTime(firesAt)}
               </text>
             </g>
           )}

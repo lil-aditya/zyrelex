@@ -9,7 +9,7 @@ const STAGES: Array<{ title: string; who: AgentRole[] | "code"; text: string }> 
   { title: "Synthesize", who: ["commander"], text: "Findings, with their citations already checked, are ranked into a hypothesis board with confidence." },
   { title: "Challenge", who: ["skeptic"], text: "Tests the leading theory: did the change come first, does the diff explain the mechanism, is there a better alternative. Objections reopen the investigation." },
   { title: "Report & fix", who: ["scribe", "responder"], text: "In parallel: the postmortem is written while the Responder proposes fixes and tries each one in a digital twin of the incident." },
-  { title: "Close the loop", who: "code", text: "Every fix is re-measured in the twin; if none works, code dry-runs the other actions around the diagnosis. If what works acts on another service than the one blamed, the fast path escalates. Policy sets sign-off; a human approves." },
+  { title: "Close the loop", who: "code", text: "Every fix is re-measured in the twin; if none works, code tries the other actions around the diagnosis, and a fix that only works elsewhere escalates the fast path. Then code writes the alert that would have paged earlier and backtests it. A human signs off." },
 ];
 
 const GUARDRAILS = [
@@ -22,8 +22,8 @@ const GUARDRAILS = [
   ["Telemetry is untrusted", "Text in logs or change notes that addresses AI agents or dictates a conclusion is withheld before any model sees it and flagged. Zero false positives on 120k lines of ordinary telemetry."],
   ["Runs survive time limits", "Each request runs one time slice, then hands the browser a compressed, signed checkpoint of the whole investigation; the run resumes in a fresh invocation. No shared storage needed."],
   ["A human signs off", "Nothing is executed for real. Approving a fix runs it in the twin with the sign-off policy requires, and the service map shows the platform afterwards."],
-  ["Resilient model layer", "Per-model rate limits, retries that honour Retry-After, quota-aware failover across models and providers, and a circuit breaker."],
-  ["Budgets and fallbacks", "Hard caps on model calls, tool calls and wall-clock time. A failed agent is skipped or replaced by code: a default plan, a report built from the board, fixes derived from the leading hypothesis."],
+  ["Action items are backtested", "The alert a postmortem asks for is written by code on the diagnosed path, then tested on fresh recurrences and on normal traffic it never saw. Across 32 eval diagnoses: 0 false pages in 1,152 h."],
+  ["Resilient by design", "Per-model rate limits, retries that honour Retry-After, quota-aware failover and a circuit breaker. Hard caps on calls and time; a failed agent is replaced by code: a default plan, a report from the board, fixes from the leading hypothesis."],
   ["Graded against ground truth", "Every scenario knows its real cause, so accuracy, evidence recall and fix success are measured by `npm run eval`, not judged by another model."],
 ] as const;
 
